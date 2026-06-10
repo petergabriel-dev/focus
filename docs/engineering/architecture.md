@@ -6,10 +6,11 @@ This document describes the system architecture of the `focus` command-line tool
 The confirmed Go module path is:
 `github.com/petergabriel-dev/focus`
 
-## Current Layout
-The repository currently contains:
-- `go.mod`: Go module configuration.
-- `cmd/focus/main.go`: CLI entrypoint (prints identity and version).
-- `docs/`: Design and engineering documentation.
+## Layout and Packages
+- `cmd/focus/main.go`: CLI entrypoint with flag-based subcommand routing.
+- `internal/config`: Exposes configuration root resolution (`~/.config/focus`) and credentials path helper. Sets up folders with `0700` permissions.
+- `internal/auth`: Implements OAuth/PKCE login, refresh, credentials save/load (using atomic renames with `0600` permissions), and JWT account ID extraction.
 
-<!-- TODO: internal/ packages (such as auth, provider, agent, tools, session, tui, config) will be introduced in subsequent milestones. -->
+## Credential File Path
+OAuth credentials and token metadata are persisted in JSON format at:
+`~/.config/focus/credentials.json`

@@ -3,27 +3,37 @@
 This document records the developer setup and common commands.
 
 ## Setup Requirements
-- **Go Toolchain**: Go 1.25.4 (darwin/arm64) is the verified machine toolchain.
+- **Go Toolchain**: Go 1.24.3 is the installed toolchain (offline/sandboxed environment). To build/vet/test without Go automatically trying to download Go 1.25.4 (as declared in `go.mod`), all Go commands MUST be prefixed with `GOTOOLCHAIN=local`.
 - **Repository Clone URL**: `git@github-personal:petergabriel-dev/focus.git`
 
-## Common Commands
+## CLI Authentication Commands
+- **Login**: Authenticate with OpenAI Codex using browser PKCE flow:
+  ```bash
+  GOTOOLCHAIN=local go run ./cmd/focus login
+  ```
+- **Whoami**: Inspect the current authenticated status:
+  ```bash
+  GOTOOLCHAIN=local go run ./cmd/focus whoami
+  ```
+
+## Common Development Commands
 
 ### Build
 To build all packages:
 ```bash
-go build ./...
+GOTOOLCHAIN=local go build ./...
 ```
 
 ### Vet
 To run standard Go static analysis:
 ```bash
-go vet ./...
+GOTOOLCHAIN=local go vet ./...
 ```
 
-### Run
-To run the CLI entrypoint directly:
+### Test
+To run unit tests:
 ```bash
-go run ./cmd/focus
+GOTOOLCHAIN=local go test -v ./...
 ```
 
 ### Formatting

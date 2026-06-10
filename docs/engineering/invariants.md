@@ -1,7 +1,9 @@
-<!-- TODO: document verified project invariants -->
+# Invariants
 
-## Invariants
+This document defines absolute guarantees and invariants maintained across the `focus` codebase.
 
-<!-- Replace this placeholder with verified project documentation. -->
-<!-- Include only facts confirmed by code inspection or authoritative sources. -->
-<!-- Mark unsupported claims as TODO. -->
+## Credentials Security
+- The credentials file (`credentials.json`) must be restricted to mode `0600` (readable/writeable by the owner only).
+- Its parent directory (`~/.config/focus`) must be restricted to mode `0700`.
+- Credentials (access tokens and refresh tokens) MUST NOT be printed to stdout/stderr, logged to files, or echoed inside error messages. Only `accountId` and expiry are allowed to be visible to the user.
+- A missing or malformed `chatgpt_account_id` claim in the access token JWT must result in an immediate authentication failure. Partial credentials without a valid account ID must never be persisted.
