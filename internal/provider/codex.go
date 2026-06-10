@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/petergabriel-dev/focus/internal/auth"
 )
@@ -23,7 +24,11 @@ type CodexClient struct {
 // NewCodexClient creates a new CodexClient.
 func NewCodexClient(creds *auth.Credentials, httpClient *http.Client) *CodexClient {
 	if httpClient == nil {
-		httpClient = http.DefaultClient
+		httpClient = &http.Client{
+			Transport: &http.Transport{
+				ResponseHeaderTimeout: 10 * time.Second,
+			},
+		}
 	}
 	return &CodexClient{
 		creds: creds,
