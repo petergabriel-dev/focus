@@ -4,7 +4,7 @@ This document records the developer setup and common commands.
 
 ## Setup Requirements
 - **Go Toolchain**: Go 1.25.4 (darwin/arm64) is the verified machine toolchain.
-- **Repository Clone URL**: `git@github.com:petergabriel-dev/focus.git`
+- **Repository Clone URL**: `git@github-personal:petergabriel-dev/focus.git`
 
 ## Common Commands
 
