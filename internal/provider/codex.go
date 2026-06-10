@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"runtime"
 	"strings"
@@ -111,6 +113,51 @@ func (c *CodexClient) BuildRequest(ctx context.Context, req *Request) (*http.Req
 	httpReq.Header.Set("Content-Type", "application/json")
 
 	return httpReq, nil
+}
+
+// Stream executes the Request against the Codex Responses API and returns a Stream.
+func (c *CodexClient) Stream(ctx context.Context, req *Request) (*Stream, error) {
+	httpReq, err := c.BuildRequest(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
+
+	resp, err := c.http.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("execute request: %w", err)
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		defer resp.Body.Close()
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		errStr := string(bodyBytes)
+
+		isUsageLimit := resp.StatusCode == 429
+		if !isUsageLimit {
+			errStrLower := strings.ToLower(errStr)
+			if strings.Contains(errStrLower, "usage_limit_reached") ||
+				strings.Contains(errStrLower, "usage_not_included") ||
+				strings.Contains(errStrLower, "rate_limit_exceeded") ||
+				strings.Contains(errStrLower, "gousagelimiterror") ||
+				strings.Contains(errStrLower, "freeusagelimiterror") ||
+				strings.Contains(errStrLower, "usage limit") {
+				isUsageLimit = true
+			}
+		}
+
+		if isUsageLimit {
+			return nil, errors.New("You have hit your ChatGPT usage limit. Please try again later.")
+		}
+
+		// Redact any tokens in error string
+		redacted := redactTokens(errStr)
+		if redacted == "" {
+			redacted = fmt.Sprintf("HTTP %d", resp.StatusCode)
+		}
+		return nil, fmt.Errorf("provider error (HTTP %d): %s", resp.StatusCode, redacted)
+	}
+
+	return NewStream(ctx, resp.Body), nil
 }
 
 func resolveCodexURL(baseURL string) string {
