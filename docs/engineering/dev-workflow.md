@@ -6,7 +6,9 @@ This document records the developer setup and common commands.
 - **Go Toolchain**: Go 1.24.3 is the installed toolchain (offline/sandboxed environment). To build/vet/test without Go automatically trying to download Go 1.25.4 (as declared in `go.mod`), all Go commands MUST be prefixed with `GOTOOLCHAIN=local`.
 - **Repository Clone URL**: `git@github-personal:petergabriel-dev/focus.git`
 
-## CLI Authentication Commands
+## CLI Commands
+
+### Authentication
 - **Login**: Authenticate with OpenAI Codex using browser PKCE flow:
   ```bash
   GOTOOLCHAIN=local go run ./cmd/focus login
@@ -15,6 +17,13 @@ This document records the developer setup and common commands.
   ```bash
   GOTOOLCHAIN=local go run ./cmd/focus whoami
   ```
+
+### Generation
+- **Chat**: Stream a responses API completion for a given prompt:
+  ```bash
+  GOTOOLCHAIN=local go run ./cmd/focus chat "say hello in 3 words"
+  ```
+
 
 ## Common Development Commands
 
