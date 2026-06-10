@@ -1,7 +1,33 @@
-<!-- TODO: document verified project dev-workflow -->
+# Engineering Development Workflow
 
-## Dev-workflow
+This document records the developer setup and common commands.
 
-<!-- Replace this placeholder with verified project documentation. -->
-<!-- Include only facts confirmed by code inspection or authoritative sources. -->
-<!-- Mark unsupported claims as TODO. -->
+## Setup Requirements
+- **Go Toolchain**: Go 1.25.4 (darwin/arm64) is the verified machine toolchain.
+- **Repository Clone URL**: `git@github.com:petergabriel-dev/focus.git`
+
+## Common Commands
+
+### Build
+To build all packages:
+```bash
+go build ./...
+```
+
+### Vet
+To run standard Go static analysis:
+```bash
+go vet ./...
+```
+
+### Run
+To run the CLI entrypoint directly:
+```bash
+go run ./cmd/focus
+```
+
+### Formatting
+To check for format compliance:
+```bash
+gofmt -l .
+```
