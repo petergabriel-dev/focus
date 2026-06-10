@@ -1,4 +1,6 @@
 .pi/
-.claude/settings.local.json
+.claude/
 /focus
 .DS_Store
+# CocoIndex Code (ccc)
+/.cocoindex_code/
