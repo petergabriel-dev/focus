@@ -1,0 +1,9 @@
+# Decisions
+
+| ADR | Status | Summary | Read when |
+|---|---|---|---|
+| [ADR-0001](ADR-0001-go-rewrite-no-typescript-extensibility.md) | Active | Go rewrite inspired by Pi; no TypeScript extension compatibility in v1. | Starting architecture/module work or considering Pi compatibility. |
+| [ADR-0002](ADR-0002-codex-subscription-oauth.md) | Active | Codex ChatGPT-subscription OAuth/PKCE auth; API-key fallback deferred despite unofficial ToS/breakage risk. | Implementing auth/token storage or considering alternate auth. |
+| [ADR-0003](ADR-0003-sse-only-codex-transport.md) | Active | Codex Responses provider uses SSE-only transport for v1; WebSocket deferred. | Implementing provider streaming or considering alternate transports. |
+| [ADR-0004](ADR-0004-bubble-tea-tui.md) | Active | Bubble Tea, Lip Gloss, and Bubbles are the v1 TUI stack over a headless core. | Implementing TUI behavior or changing UI/core boundaries. |
+| [ADR-0005](ADR-0005-branching-session-tree.md) | Active | v1 persists parent-linked branching session trees; compaction deferred. | Implementing sessions, branch navigation, or persistence. |
