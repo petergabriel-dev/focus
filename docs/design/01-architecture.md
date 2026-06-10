@@ -11,7 +11,7 @@ v1 will include Codex ChatGPT-subscription OAuth/PKCE authentication, a Response
 Proposed Go module path:
 
 ```text
-github.com/petergabrielrlopez/focus
+github.com/petergabriel-dev/focus
 ```
 
 This is a proposal based on the current local project owner/name and should be confirmed at build time when the repository host, import path, and release location are final. If the project will live under a different personal or company namespace, the module path should be updated before the first tagged release.
@@ -116,7 +116,7 @@ The build order should remain:
 
 ## Open Questions / Deferred
 
-- Confirm the final Go module path before the first build/release.
+- [x] Confirm the final Go module path before the first build/release. (Resolved: github.com/petergabriel-dev/focus)
 - Confirm the exact package layout once the initial module exists.
 - Confirm the exact `~/.config/focus/` file names and schemas during auth/session design.
 - Deferred: API-key fallback, WebSocket transport, session compaction, print/JSON mode, RPC mode, SDK mode, second provider/auth mechanism, and pi TypeScript extensibility compatibility.
