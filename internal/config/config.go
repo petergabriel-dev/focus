@@ -8,12 +8,12 @@ import (
 
 // Dir returns the absolute path to the Focus configuration root directory (~/.config/focus).
 // It resolves the directory in a fallback-aware manner:
-// 1. If XDG_CONFIG_HOME is set, it uses $XDG_CONFIG_HOME/focus.
-// 2. On macOS (darwin) and other Unix-like systems, if $HOME is set, it defaults to $HOME/.config/focus
-//    to maintain XDG-style paths as specified in the design.
-// 3. Otherwise, it falls back to os.UserConfigDir() joined with "focus".
-// 4. If os.UserConfigDir() fails, it falls back to os.UserHomeDir() joined with ".config/focus".
-// 5. If that also fails, it falls back to a ".focus" directory in the current working directory.
+//  1. If XDG_CONFIG_HOME is set, it uses $XDG_CONFIG_HOME/focus.
+//  2. On macOS (darwin) and other Unix-like systems, if $HOME is set, it defaults to $HOME/.config/focus
+//     to maintain XDG-style paths as specified in the design.
+//  3. Otherwise, it falls back to os.UserConfigDir() joined with "focus".
+//  4. If os.UserConfigDir() fails, it falls back to os.UserHomeDir() joined with ".config/focus".
+//  5. If that also fails, it falls back to a ".focus" directory in the current working directory.
 //
 // It ensures that the configuration root directory exists with 0700 permissions.
 func Dir() (string, error) {

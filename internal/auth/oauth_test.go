@@ -37,16 +37,16 @@ func TestBuildAuthorizeURL(t *testing.T) {
 
 	q := u.Query()
 	expectedParams := map[string]string{
-		"response_type":               "code",
-		"client_id":                   ClientID,
-		"redirect_uri":                RedirectURI,
-		"scope":                       Scope,
-		"code_challenge":              challenge,
-		"code_challenge_method":       "S256",
-		"state":                       state,
-		"id_token_add_organizations":  "true",
-		"codex_cli_simplified_flow":   "true",
-		"originator":                  "pi",
+		"response_type":              "code",
+		"client_id":                  ClientID,
+		"redirect_uri":               RedirectURI,
+		"scope":                      Scope,
+		"code_challenge":             challenge,
+		"code_challenge_method":      "S256",
+		"state":                      state,
+		"id_token_add_organizations": "true",
+		"codex_cli_simplified_flow":  "true",
+		"originator":                 "pi",
 	}
 
 	for key, val := range expectedParams {

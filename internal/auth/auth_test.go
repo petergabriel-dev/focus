@@ -61,7 +61,7 @@ func TestEnsureValid(t *testing.T) {
 		initial := &Credentials{
 			Access:    "valid-access",
 			Refresh:   "valid-refresh",
-			Expires:   (time.Now().Add(1 * time.Hour).UnixNano() / int64(time.Millisecond)),
+			Expires:   (time.Now().Add(1*time.Hour).UnixNano() / int64(time.Millisecond)),
 			AccountID: "public-test-acc",
 		}
 		if err := Save(initial); err != nil {
@@ -95,7 +95,7 @@ func TestEnsureValid(t *testing.T) {
 		initial := &Credentials{
 			Access:    "expired-access",
 			Refresh:   "old-refresh",
-			Expires:   (time.Now().Add(-1 * time.Hour).UnixNano() / int64(time.Millisecond)),
+			Expires:   (time.Now().Add(-1*time.Hour).UnixNano() / int64(time.Millisecond)),
 			AccountID: "public-test-acc",
 		}
 		if err := Save(initial); err != nil {
@@ -142,7 +142,7 @@ func TestEnsureValid(t *testing.T) {
 		initial := &Credentials{
 			Access:    "expired-access",
 			Refresh:   "dead-refresh",
-			Expires:   (time.Now().Add(-1 * time.Hour).UnixNano() / int64(time.Millisecond)),
+			Expires:   (time.Now().Add(-1*time.Hour).UnixNano() / int64(time.Millisecond)),
 			AccountID: "public-test-acc",
 		}
 		if err := Save(initial); err != nil {

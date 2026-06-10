@@ -186,4 +186,3 @@ func TestStreamErrorMapping(t *testing.T) {
 		})
 	}
 }
-

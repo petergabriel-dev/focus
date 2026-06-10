@@ -7,3 +7,5 @@
 | [ADR-0003](ADR-0003-sse-only-codex-transport.md) | Active | Codex Responses provider uses SSE-only transport for v1; WebSocket deferred. | Implementing provider streaming or considering alternate transports. |
 | [ADR-0004](ADR-0004-bubble-tea-tui.md) | Active | Bubble Tea, Lip Gloss, and Bubbles are the v1 TUI stack over a headless core. | Implementing TUI behavior or changing UI/core boundaries. |
 | [ADR-0005](ADR-0005-branching-session-tree.md) | Active | v1 persists parent-linked branching session trees; compaction deferred. | Implementing sessions, branch navigation, or persistence. |
+| [ADR-0006](ADR-0006-single-provider-no-registry.md) | Active | Directly construct the Codex client without registry or lazy-loading abstractions. | Adding a second provider or refactoring model resolution. |
+
