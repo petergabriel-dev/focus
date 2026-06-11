@@ -1,0 +1,363 @@
+package session
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/petergabriel-dev/focus/internal/agent"
+)
+
+func helperCreateSessionFiles(t *testing.T, dir string, sessionID string) {
+	// Create sessions root with 0700
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatalf("failed to create session dir: %v", err)
+	}
+
+	// Create parent directory for index.json (which is the parent of dir)
+	parentDir := filepath.Dir(dir)
+	if err := os.MkdirAll(parentDir, 0700); err != nil {
+		t.Fatalf("failed to create parent dir: %v", err)
+	}
+
+	session := SessionFile{
+		SchemaVersion:  SchemaVersion,
+		SessionID:      sessionID,
+		CreatedAt:      time.Now(),
+		UpdatedAt:      time.Now(),
+		WorkingDir:     "/dummy",
+		Name:           "dummy name",
+		ActiveBranchID: "main",
+		ActiveNodeID:   "",
+	}
+
+	branches := BranchesFile{
+		SchemaVersion:  SchemaVersion,
+		ActiveBranchID: "main",
+		Branches: map[string]BranchInfo{
+			"main": {HeadNodeID: "", Label: "main"},
+		},
+	}
+
+	if err := atomicWriteJSON(filepath.Join(dir, "session.json"), session); err != nil {
+		t.Fatalf("failed to write session.json: %v", err)
+	}
+	if err := atomicWriteJSON(filepath.Join(dir, "branches.json"), branches); err != nil {
+		t.Fatalf("failed to write branches.json: %v", err)
+	}
+	// empty nodes.jsonl
+	if err := os.WriteFile(filepath.Join(dir, "nodes.jsonl"), []byte(""), 0600); err != nil {
+		t.Fatalf("failed to create nodes.jsonl: %v", err)
+	}
+}
+
+func TestStore_AppendHeadReload(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "focus-store-test")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	sessionID := "sess_test"
+	sessDir := filepath.Join(tempDir, "sessions", sessionID)
+	helperCreateSessionFiles(t, sessDir, sessionID)
+
+	clockVal := time.Date(2026, 6, 11, 12, 0, 0, 0, time.UTC)
+	fakeClock := func() time.Time { return clockVal }
+
+	store, err := NewStore(sessDir, fakeClock)
+	if err != nil {
+		t.Fatalf("failed to create NewStore: %v", err)
+	}
+
+	msg1 := agent.Message{
+		ID:        "msg_1",
+		ParentID:  "",
+		TurnID:    "turn_1",
+		Role:      "user",
+		CreatedAt: clockVal,
+		Status:    agent.StatusComplete,
+	}
+
+	// 1. Append msg1
+	if err := store.AppendNode(msg1); err != nil {
+		t.Fatalf("failed to AppendNode msg1: %v", err)
+	}
+
+	// 2. Update head to msg1
+	if err := store.UpdateHead("main", "msg_1"); err != nil {
+		t.Fatalf("failed to UpdateHead: %v", err)
+	}
+
+	// 3. Append msg2 (child of msg1)
+	msg2 := agent.Message{
+		ID:        "msg_2",
+		ParentID:  "msg_1",
+		TurnID:    "turn_1",
+		Role:      "assistant",
+		CreatedAt: clockVal.Add(time.Second),
+		Status:    agent.StatusComplete,
+	}
+	if err := store.AppendNode(msg2); err != nil {
+		t.Fatalf("failed to AppendNode msg2: %v", err)
+	}
+
+	// 4. Update head to msg2
+	if err := store.UpdateHead("main", "msg_2"); err != nil {
+		t.Fatalf("failed to UpdateHead: %v", err)
+	}
+
+	// 5. Check in-memory state
+	if store.ActiveNodeID() != "msg_2" {
+		t.Errorf("expected active node msg_2, got %s", store.ActiveNodeID())
+	}
+
+	// 6. Reload from disk
+	reloadedStore, err := NewStore(sessDir, fakeClock)
+	if err != nil {
+		t.Fatalf("failed to reload store: %v", err)
+	}
+
+	if reloadedStore.ActiveNodeID() != "msg_2" {
+		t.Errorf("reloaded store: expected active node msg_2, got %s", reloadedStore.ActiveNodeID())
+	}
+
+	ctx, err := reloadedStore.LoadBranchContext("main")
+	if err != nil {
+		t.Fatalf("LoadBranchContext failed: %v", err)
+	}
+
+	if len(ctx) != 2 {
+		t.Fatalf("expected context length 2, got %d", len(ctx))
+	}
+	if ctx[0].ID != "msg_1" || ctx[1].ID != "msg_2" {
+		t.Errorf("expected chronological order (msg1 -> msg2), got order: %s -> %s", ctx[0].ID, ctx[1].ID)
+	}
+
+	// Verify all files are 0600
+	for _, fn := range []string{"session.json", "branches.json", "nodes.jsonl"} {
+		info, err := os.Stat(filepath.Join(sessDir, fn))
+		if err != nil {
+			t.Fatalf("failed to stat file %s: %v", fn, err)
+		}
+		if perm := info.Mode().Perm(); perm != 0600 {
+			t.Errorf("expected permissions 0600 for %s, got %o", fn, perm)
+		}
+	}
+	indexInfo, err := os.Stat(filepath.Join(tempDir, "sessions", "index.json"))
+	if err != nil {
+		t.Fatalf("failed to stat index.json: %v", err)
+	}
+	if perm := indexInfo.Mode().Perm(); perm != 0600 {
+		t.Errorf("expected permissions 0600 for index.json, got %o", perm)
+	}
+}
+
+func TestStore_ParentValidation(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "focus-store-test-parent")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	sessionID := "sess_test"
+	sessDir := filepath.Join(tempDir, "sessions", sessionID)
+	helperCreateSessionFiles(t, sessDir, sessionID)
+
+	store, err := NewStore(sessDir, nil)
+	if err != nil {
+		t.Fatalf("failed to create Store: %v", err)
+	}
+
+	// Try to append node with missing parent ID
+	badMsg := agent.Message{
+		ID:        "msg_bad",
+		ParentID:  "non_existent_parent",
+		CreatedAt: time.Now(),
+		Status:    agent.StatusComplete,
+	}
+
+	err = store.AppendNode(badMsg)
+	if err == nil {
+		t.Errorf("expected parent validation error, got nil")
+	} else if !strings.Contains(err.Error(), "parent node non_existent_parent does not exist") {
+		t.Errorf("expected parent missing error message, got: %v", err)
+	}
+}
+
+func TestStore_SimulatedCrash(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "focus-store-test-crash")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	sessionID := "sess_test"
+	sessDir := filepath.Join(tempDir, "sessions", sessionID)
+	helperCreateSessionFiles(t, sessDir, sessionID)
+
+	store, err := NewStore(sessDir, nil)
+	if err != nil {
+		t.Fatalf("failed to create Store: %v", err)
+	}
+
+	// 1. Append msg1 and advance head
+	msg1 := agent.Message{
+		ID:        "msg_1",
+		ParentID:  "",
+		CreatedAt: time.Now(),
+		Status:    agent.StatusComplete,
+	}
+	_ = store.AppendNode(msg1)
+	_ = store.UpdateHead("main", "msg_1")
+
+	// 2. Append msg2 BUT CRASH (do not call UpdateHead)
+	msg2 := agent.Message{
+		ID:        "msg_2",
+		ParentID:  "msg_1",
+		CreatedAt: time.Now().Add(time.Second),
+		Status:    agent.StatusComplete,
+	}
+	_ = store.AppendNode(msg2)
+
+	// 3. Reload store
+	reloaded, err := NewStore(sessDir, nil)
+	if err != nil {
+		t.Fatalf("failed to reload: %v", err)
+	}
+
+	// 4. Verify that head still points to msg_1
+	if reloaded.ActiveNodeID() != "msg_1" {
+		t.Errorf("expected active head to remain msg_1, got %s", reloaded.ActiveNodeID())
+	}
+
+	// 5. Verify that msg_2 exists in the in-memory map of nodes (orphan node)
+	_, exists := reloaded.GetNode("msg_2")
+	if !exists {
+		t.Errorf("expected orphan node msg_2 to be loaded in the index, but it was missing")
+	}
+
+	// 6. Verify that context built from main does not include msg_2
+	ctx, err := reloaded.LoadBranchContext("main")
+	if err != nil {
+		t.Fatalf("LoadBranchContext failed: %v", err)
+	}
+	if len(ctx) != 1 || ctx[0].ID != "msg_1" {
+		t.Errorf("expected branch context to only contain msg_1, got: %+v", ctx)
+	}
+}
+
+func TestStore_RecoveryMissingBranches(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "focus-store-test-recovery")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	sessionID := "sess_test"
+	sessDir := filepath.Join(tempDir, "sessions", sessionID)
+	helperCreateSessionFiles(t, sessDir, sessionID)
+
+	// We append two nodes directly to the file to simulate existing nodes
+	nodesPath := filepath.Join(sessDir, "nodes.jsonl")
+	f, err := os.OpenFile(nodesPath, os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		t.Fatalf("failed to open nodes file: %v", err)
+	}
+
+	t1 := time.Date(2026, 6, 11, 12, 0, 0, 0, time.UTC)
+	t2 := t1.Add(time.Second)
+
+	msg1 := agent.Message{
+		ID:        "node_1",
+		ParentID:  "",
+		CreatedAt: t1,
+		Status:    agent.StatusComplete,
+	}
+	msg2 := agent.Message{
+		ID:        "node_2",
+		ParentID:  "node_1",
+		CreatedAt: t2,
+		Status:    agent.StatusComplete,
+	}
+
+	data1, _ := json.Marshal(msg1)
+	data2, _ := json.Marshal(msg2)
+	_, _ = f.Write(append(data1, '\n'))
+	_, _ = f.Write(append(data2, '\n'))
+	f.Close()
+
+	// Delete branches.json to trigger recovery
+	branchesPath := filepath.Join(sessDir, "branches.json")
+	if err := os.Remove(branchesPath); err != nil {
+		t.Fatalf("failed to delete branches.json: %v", err)
+	}
+
+	// Open Store - should recover and set active head to the latest leaf (node_2)
+	store, err := NewStore(sessDir, func() time.Time { return t2 })
+	if err != nil {
+		t.Fatalf("failed to create store with recovery: %v", err)
+	}
+
+	if store.ActiveBranchID() != "main" {
+		t.Errorf("expected active branch main, got %s", store.ActiveBranchID())
+	}
+	if store.ActiveNodeID() != "node_2" {
+		t.Errorf("expected active head to fall back to latest leaf node_2, got %s", store.ActiveNodeID())
+	}
+
+	// Verify branches.json was recreated
+	if _, err := os.Stat(branchesPath); err != nil {
+		t.Errorf("expected branches.json to be recreated, got error: %v", err)
+	}
+}
+
+func TestStore_RecoveryMissingHead(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "focus-store-test-recovery-head")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	sessionID := "sess_test"
+	sessDir := filepath.Join(tempDir, "sessions", sessionID)
+	helperCreateSessionFiles(t, sessDir, sessionID)
+
+	t1 := time.Date(2026, 6, 11, 12, 0, 0, 0, time.UTC)
+
+	// Append node_1
+	nodesPath := filepath.Join(sessDir, "nodes.jsonl")
+	f, _ := os.OpenFile(nodesPath, os.O_WRONLY|os.O_APPEND, 0600)
+	msg1 := agent.Message{
+		ID:        "node_1",
+		ParentID:  "",
+		CreatedAt: t1,
+		Status:    agent.StatusComplete,
+	}
+	data1, _ := json.Marshal(msg1)
+	_, _ = f.Write(append(data1, '\n'))
+	f.Close()
+
+	// Update branches.json to point head to "non_existent_node"
+	branches := BranchesFile{
+		SchemaVersion:  SchemaVersion,
+		ActiveBranchID: "main",
+		Branches: map[string]BranchInfo{
+			"main": {HeadNodeID: "non_existent_node", Label: "main"},
+		},
+	}
+	_ = atomicWriteJSON(filepath.Join(sessDir, "branches.json"), branches)
+
+	// Open Store - should fall back to valid leaf (node_1)
+	store, err := NewStore(sessDir, func() time.Time { return t1 })
+	if err != nil {
+		t.Fatalf("failed to load store: %v", err)
+	}
+
+	if store.ActiveNodeID() != "node_1" {
+		t.Errorf("expected active node to fall back to node_1, got %s", store.ActiveNodeID())
+	}
+}
