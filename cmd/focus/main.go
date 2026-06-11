@@ -8,12 +8,15 @@ import (
 	"os"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/petergabriel-dev/focus/internal/agent"
+	"github.com/petergabriel-dev/focus/internal/app"
 	"github.com/petergabriel-dev/focus/internal/auth"
 	"github.com/petergabriel-dev/focus/internal/config"
 	"github.com/petergabriel-dev/focus/internal/provider"
 	"github.com/petergabriel-dev/focus/internal/session"
 	"github.com/petergabriel-dev/focus/internal/tools"
+	"github.com/petergabriel-dev/focus/internal/tui"
 )
 
 type cliEventSink struct{}
@@ -56,8 +59,8 @@ func (cliEventSink) Emit(ev agent.AgentEvent) {
 }
 
 func main() {
-	if len(os.Args) < 2 {
-		printUsage()
+	if len(os.Args) < 2 || os.Args[1] == "tui" {
+		runTUI()
 		os.Exit(0)
 	}
 
@@ -342,4 +345,64 @@ func printUsage() {
 	fmt.Println("  whoami    Report the authenticated account ID and token status")
 	fmt.Println("  version   Show version information")
 	fmt.Println("  help      Show this help message")
+}
+
+func runTUI() {
+	ctx := context.Background()
+	_, err := auth.EnsureValid(ctx)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Not authenticated. Run focus login, then restart.")
+		os.Exit(1)
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error getting current working directory: %v\n", err)
+		os.Exit(1)
+	}
+
+	sessionsDir, err := config.SessionsDir()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error getting sessions directory: %v\n", err)
+		os.Exit(1)
+	}
+	mgr := session.NewManager(sessionsDir, nil, nil)
+
+	list, err := mgr.List()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error listing sessions: %v\n", err)
+		os.Exit(1)
+	}
+	var latest session.IndexSession
+	for _, s := range list {
+		if s.WorkingDir == cwd {
+			if latest.ID == "" || s.UpdatedAt.After(latest.UpdatedAt) {
+				latest = s
+			}
+		}
+	}
+
+	var sessionID string
+	if latest.ID != "" {
+		sessionID = latest.ID
+	} else {
+		sessionID, err = mgr.Create(cwd, "")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error creating default session: %v\n", err)
+			os.Exit(1)
+		}
+	}
+
+	appBoundary := app.NewApp(mgr, cwd)
+	if err := appBoundary.ResumeSession(sessionID); err != nil {
+		fmt.Fprintf(os.Stderr, "Error resuming session: %v\n", err)
+		os.Exit(1)
+	}
+
+	tuiModel := tui.NewModel(appBoundary)
+	p := tea.NewProgram(tuiModel, tea.WithAltScreen())
+	if _, err := p.Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "Error running TUI: %v\n", err)
+		os.Exit(1)
+	}
 }
