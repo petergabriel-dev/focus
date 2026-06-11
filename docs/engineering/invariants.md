@@ -7,3 +7,15 @@ This document defines absolute guarantees and invariants maintained across the `
 - Its parent directory (`~/.config/focus`) must be restricted to mode `0700`.
 - Credentials (access tokens and refresh tokens) MUST NOT be printed to stdout/stderr, logged to files, or echoed inside error messages. Only `accountId` and expiry are allowed to be visible to the user.
 - A missing or malformed `chatgpt_account_id` claim in the access token JWT must result in an immediate authentication failure. Partial credentials without a valid account ID must never be persisted.
+
+## Transcript Order Determinism
+- Tool results appended to the branching session transcript must follow the exact order in which the corresponding tool calls were declared in the assistant message, regardless of parallel execution completion order.
+
+## Mutation Serialization
+- Mutating tools (`write`, `edit`) that target the same resolved filesystem path must serialize their execution. Concurrent operations on different paths are allowed to run concurrently.
+
+## Cancellation and Aborts
+- A cancelled context (abort) must terminate the provider stream and cancel all in-flight tool runs immediately.
+
+## Secret Redaction
+- OAuth tokens, credentials, and sensitive configuration data must never be printed to standard output, included in events emitted to sinks, written to standard logs, or returned in tool results. Lengthy error message tokens (over 50 characters) must be redacted.

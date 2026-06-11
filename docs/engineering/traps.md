@@ -27,3 +27,13 @@ This document logs pitfalls, toolchain quirks, and external system risks for dev
 - **Cause**: ChatGPT subscription models (`gpt-5.4`, `gpt-5.5`, etc.) belong to the `openai-codex` provider group and require the `/codex/responses` endpoint. The `gpt-5.1-codex` model entries belong to the Azure OpenAI path, which has a different API path and authentication scheme.
 - **Remedy**: Always target `https://chatgpt.com/backend-api/codex/responses` and use the four subscription model IDs (`gpt-5.3-codex-spark`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.5`).
 
+## Bash Tool Stdin Hang
+- **Symptom**: Commands run by the `bash` tool hang indefinitely, especially interactive commands or tests that wait on stdin.
+- **Cause**: By default, child processes inherit or block on standard input if not redirected.
+- **Remedy**: Explicitly redirect the child process's stdin from `/dev/null` (e.g. `cmd.Stdin = nil` or `os.NewFile(0, os.DevNull)`) so that standard input EOF is reached immediately.
+
+## Codex function_call SSE Shape & ID Mismatches
+- **Symptom**: The agent enters an infinite loop executing empty tool calls, or the Codex API rejects requests with `400 Bad Request` citing invalid `input[N].id`.
+- **Cause**: The Codex Responses API distinguishes between the item ID (prefixed with `fc_`) and the call ID (prefixed with `call_`). Streaming deltas in `response.function_call_arguments.delta` reference `item_id` (the `fc_` ID), not `call_id`. Furthermore, the next request's assistant message expects `"id"` to be the `fc_` ID and `"call_id"` to be the `call_` ID.
+- **Remedy**: Track both IDs during stream parsing and map them to the same tool call index. Populate both `ID` (`fc_`) and `CallID` (`call_`) fields in the transcript messages.
+
