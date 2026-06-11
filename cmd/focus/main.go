@@ -10,7 +10,9 @@ import (
 
 	"github.com/petergabriel-dev/focus/internal/agent"
 	"github.com/petergabriel-dev/focus/internal/auth"
+	"github.com/petergabriel-dev/focus/internal/config"
 	"github.com/petergabriel-dev/focus/internal/provider"
+	"github.com/petergabriel-dev/focus/internal/session"
 	"github.com/petergabriel-dev/focus/internal/tools"
 )
 
@@ -160,11 +162,14 @@ func main() {
 
 	case "agent":
 		agentCmd := flag.NewFlagSet("agent", flag.ExitOnError)
+		continueFlag := agentCmd.Bool("continue", false, "Continue the most recent session in the current directory")
+		resumeID := agentCmd.String("resume", "", "Resume a specific session by ID")
+		sessionName := agentCmd.String("session", "", "Open or create a session by name")
 		_ = agentCmd.Parse(os.Args[2:])
 
 		args := agentCmd.Args()
 		if len(args) < 1 {
-			fmt.Fprintln(os.Stderr, "Usage: focus agent <prompt>")
+			fmt.Fprintln(os.Stderr, "Usage: focus agent [--continue] [--resume <id>] [--session <name>] <prompt>")
 			os.Exit(1)
 		}
 		prompt := args[0]
@@ -193,6 +198,73 @@ func main() {
 			os.Exit(1)
 		}
 
+		// Setup session manager & resolve sessionID
+		sessionsDir, err := config.SessionsDir()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error getting sessions directory: %v\n", err)
+			os.Exit(1)
+		}
+		mgr := session.NewManager(sessionsDir, nil, nil)
+
+		var sessionID string
+		if *resumeID != "" {
+			sessionID = *resumeID
+		} else if *continueFlag {
+			list, err := mgr.List()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error listing sessions for continue: %v\n", err)
+				os.Exit(1)
+			}
+			var latest session.IndexSession
+			for _, s := range list {
+				if s.WorkingDir == cwd {
+					if latest.ID == "" || s.UpdatedAt.After(latest.UpdatedAt) {
+						latest = s
+					}
+				}
+			}
+			if latest.ID == "" {
+				fmt.Fprintln(os.Stderr, "Error: no existing session found for the current directory to continue.")
+				os.Exit(1)
+			}
+			sessionID = latest.ID
+		} else if *sessionName != "" {
+			list, err := mgr.List()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error listing sessions: %v\n", err)
+				os.Exit(1)
+			}
+			var foundID string
+			for _, s := range list {
+				if s.Name == *sessionName && s.WorkingDir == cwd {
+					foundID = s.ID
+					break
+				}
+			}
+			if foundID != "" {
+				sessionID = foundID
+			} else {
+				sessionID, err = mgr.Create(cwd, *sessionName)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "Error creating session: %v\n", err)
+					os.Exit(1)
+				}
+			}
+		} else {
+			sessionID, err = mgr.Create(cwd, "")
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error creating default session: %v\n", err)
+				os.Exit(1)
+			}
+		}
+
+		// Open session store
+		store, err := mgr.Open(sessionID)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error opening session store: %v\n", err)
+			os.Exit(1)
+		}
+
 		pm := tools.NewPathMutex()
 		readTool := tools.NewReadTool(fs, cwd)
 		writeTool := tools.NewWriteTool(fs, cwd, pm)
@@ -200,22 +272,48 @@ func main() {
 		bashTool := tools.NewBashTool(fs, runner, cwd)
 
 		registry := tools.NewRegistry(readTool, writeTool, editTool, bashTool)
-		store := agent.NewMemorySessionStore()
 		promptSource := agent.NewDefaultSystemPromptSource()
 		sink := cliEventSink{}
 
 		client := provider.NewCodexClient(creds, nil)
 		loopAgent := agent.NewAgent(client, registry, store, promptSource, sink, nil, nil)
 
-		// Create branch context
-		_ = store.UpdateHead("main", "")
+		activeBranch := store.ActiveBranchID()
+		if activeBranch == "" {
+			activeBranch = "main"
+		}
 
-		err = loopAgent.Run(ctx, "main", prompt, 25)
+		err = loopAgent.Run(ctx, activeBranch, prompt, 25)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "\nAgent loop execution error: %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Println()
+
+	case "session":
+		sessionCmd := flag.NewFlagSet("session", flag.ExitOnError)
+		_ = sessionCmd.Parse(os.Args[2:])
+		args := sessionCmd.Args()
+		if len(args) < 1 || args[0] != "list" {
+			fmt.Fprintln(os.Stderr, "Usage: focus session list")
+			os.Exit(1)
+		}
+
+		sessionsDir, err := config.SessionsDir()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		mgr := session.NewManager(sessionsDir, nil, nil)
+		list, err := mgr.List()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error listing sessions: %v\n", err)
+			os.Exit(1)
+		}
+
+		for _, s := range list {
+			fmt.Printf("%s\t%s\t%s\t%s\n", s.ID, s.Name, s.WorkingDir, s.UpdatedAt.Format(time.RFC3339))
+		}
 
 	case "version", "-version", "--version":
 		fmt.Println("focus v0.1.0")
@@ -239,6 +337,7 @@ func printUsage() {
 	fmt.Println("Commands:")
 	fmt.Println("  chat      Stream response for a user prompt")
 	fmt.Println("  agent     Run a multi-turn agent loop for a user prompt")
+	fmt.Println("  session   Manage focus agent sessions")
 	fmt.Println("  login     Authenticate with OpenAI Codex (browser flow)")
 	fmt.Println("  whoami    Report the authenticated account ID and token status")
 	fmt.Println("  version   Show version information")
