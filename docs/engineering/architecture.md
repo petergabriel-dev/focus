@@ -12,7 +12,17 @@ The confirmed Go module path is:
 - `internal/auth`: Implements OAuth/PKCE login, refresh, credentials save/load (using atomic renames with `0600` permissions), and JWT account ID extraction.
 - `internal/provider`: Codex Responses-over-SSE client. Accepts a valid `{accessToken, accountId}` credential input contract, builds authorized ChatGPT-backend payloads, and exposes an event-channel stream output (`Event`) for real-time delta consumption. Supports transcript history and tool schemas.
 - `internal/tools`: Implements model-callable tools (`read`, `write`, `edit`, `bash`) under a unified `Registry`. Encapsulates I/O using the `FileSystem` interface and command execution using the `ProcessRunner` interface. Ensures thread-safety on mutations to the same resolved path using `PathMutex`.
-- `internal/agent`: Orchestrates the headless, multi-turn agent loop. Manages `Message` branching session history via the `SessionStore` interface, resolves system instructions using `SystemPromptSource`, and notifies the frontend of progress using `EventSink`.
+- `internal/agent`: Orchestrates the headless, multi-turn agent loop. Defines the `SessionStore` interface and `Message` transcript structures.
+- `internal/session`: Implements persistent branching session trees (`Store`) and session index/metadata management (`Manager`) satisfying `agent.SessionStore`. Implements durability with `O_APPEND+fsync` for nodes and atomic renames for metadata (`0600` permissions), session indexing, recovery, and session forking.
+
+## On-Disk Layout
+Session data is persisted under the config directory:
+```text
+~/.config/focus/sessions/index.json                # Summary index of all sessions
+~/.config/focus/sessions/<session-id>/session.json   # Per-session metadata (workingDir, active branch, active node, forkedFrom info)
+~/.config/focus/sessions/<session-id>/nodes.jsonl   # Append-only list of node records (user, assistant, toolResult messages)
+~/.config/focus/sessions/<session-id>/branches.json  # Mapping of branch names to head node IDs
+```
 
 ## Tools execution behavior
 The registry dispatches tool calls by name.
@@ -23,8 +33,8 @@ Expected errors (validation, missing files, non-zero exits) are returned to the 
 ## Data Flow
 When running the `focus agent <prompt>` subcommand:
 1. `cmd/focus` invokes `auth.EnsureValid` to retrieve valid credentials.
-2. `cmd/focus` instantiates `tools.Registry` with real `FileSystem` and `ProcessRunner` dependencies, and creates a `MemorySessionStore` instance.
-3. `cmd/focus` instantiates `agent.Agent` and invokes `Run(ctx, "main", prompt, 25)`.
+2. `cmd/focus` instantiates `tools.Registry` with real `FileSystem` and `ProcessRunner` dependencies, resolves or creates the session using `session.Manager`, and opens the session's `Store`.
+3. `cmd/focus` instantiates `agent.Agent` with the `session.Store` and invokes `Run(ctx, activeBranch, prompt, 25)`.
 4. `agent.Agent` resolves the system prompt and requests a streaming completion from the provider, supplying the normalized transcript and tool schemas.
 5. `provider.CodexClient` parses the incoming SSE stream (handling both `fc_` item IDs and `call_` call IDs for deltas) and yields events to the agent loop.
 6. The agent loop processes the assistant stream, printing text deltas and tool invocation statuses incrementally.

@@ -23,6 +23,26 @@ This document records the developer setup and common commands.
   ```bash
   GOTOOLCHAIN=local go run ./cmd/focus chat "say hello in 3 words"
   ```
+- **Agent**: Run a multi-turn agent loop. A first run persists a new session:
+  ```bash
+  GOTOOLCHAIN=local go run ./cmd/focus agent "write a function to reverse a list"
+  ```
+- **Agent Continue**: Resume the most recent session in the current working directory:
+  ```bash
+  GOTOOLCHAIN=local go run ./cmd/focus agent --continue "improve the variable names"
+  ```
+- **Agent Resume**: Resume a specific session by ID:
+  ```bash
+  GOTOOLCHAIN=local go run ./cmd/focus agent --resume <session-id> "continue editing"
+  ```
+- **Agent Session**: Open or create a session by name:
+  ```bash
+  GOTOOLCHAIN=local go run ./cmd/focus agent --session "refactor-parser" "explain the parser"
+  ```
+- **Session List**: List all persisted sessions:
+  ```bash
+  GOTOOLCHAIN=local go run ./cmd/focus session list
+  ```
 
 
 ## Common Development Commands

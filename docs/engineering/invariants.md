@@ -19,3 +19,8 @@ This document defines absolute guarantees and invariants maintained across the `
 
 ## Secret Redaction
 - OAuth tokens, credentials, and sensitive configuration data must never be printed to standard output, included in events emitted to sinks, written to standard logs, or returned in tool results. Lengthy error message tokens (over 50 characters) must be redacted.
+
+## Session Persistence
+- **Node ID Uniqueness**: Node IDs must be unique within a single session tree. Since node IDs are preserved during session forks, IDs are only session-unique (the session manager index is keyed by `(sessionId, nodeId)`).
+- **Append Ordering**: Nodes must be appended using a strict crash-ordering invariant: (1) write and `fsync` the node line in `nodes.jsonl`, (2) atomically replace `branches.json` to advance the head, (3) mirror the new active head/branch to `session.json` and `index.json`. A crash at any point results in at worst an orphan node, never a dangling head.
+- **Context Construction**: Conversation context is reconstructed by walking `ParentID` links from the active leaf node back to the root node, then reversing the sequence into chronological order. Sibling branches and abandoned alternatives remain in `nodes.jsonl` but are excluded unless selected by traversal. The physical line order in `nodes.jsonl` must never be relied on for transcript order.
