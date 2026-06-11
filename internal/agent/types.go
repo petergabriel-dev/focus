@@ -46,21 +46,21 @@ type AgentToolResult struct {
 
 // ContentPart represents an ordered part of a message.
 type ContentPart struct {
-	Type       PartType
-	Text       string           // For text and thinking parts
-	ToolCall   *AgentToolCall   // For toolCall parts
-	ToolResult *AgentToolResult // For toolResult parts
+	Type       PartType         `json:"type"`
+	Text       string           `json:"text,omitempty"`
+	ToolCall   *AgentToolCall   `json:"toolCall,omitempty"`
+	ToolResult *AgentToolResult `json:"toolResult,omitempty"`
 }
 
 // Message represents a message node on a branching session transcript tree.
 type Message struct {
-	ID         string
-	ParentID   string
-	TurnID     string
-	Role       string // "user", "assistant", "toolResult", "system"
-	CreatedAt  time.Time
-	Content    []ContentPart
-	Usage      provider.Usage
-	StopReason provider.StopReason
-	Status     MessageStatus
+	ID         string              `json:"id"`
+	ParentID   string              `json:"parentId,omitempty"`
+	TurnID     string              `json:"turnId"`
+	Role       string              `json:"role"` // "user", "assistant", "toolResult", "system"
+	CreatedAt  time.Time           `json:"createdAt"`
+	Content    []ContentPart       `json:"content"`
+	Usage      provider.Usage      `json:"usage,omitempty"`
+	StopReason provider.StopReason `json:"stopReason,omitempty"`
+	Status     MessageStatus       `json:"status"`
 }
