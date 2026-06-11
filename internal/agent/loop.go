@@ -281,8 +281,11 @@ func (a *Agent) Run(ctx context.Context, branchID string, userInput string, maxT
 
 			case provider.EventError:
 				asstMsg.Status = StatusError
-				_ = a.store.AppendNode(asstMsg)
-				_ = a.store.UpdateHead(branchID, asstMsg.ID)
+				if appendErr := a.store.AppendNode(asstMsg); appendErr != nil {
+					a.sink.Emit(AgentEvent{Type: "error", Payload: fmt.Sprintf("persistence failure: %v", appendErr)})
+				} else if headErr := a.store.UpdateHead(branchID, asstMsg.ID); headErr != nil {
+					a.sink.Emit(AgentEvent{Type: "error", Payload: fmt.Sprintf("persistence failure: %v", headErr)})
+				}
 				a.sink.Emit(AgentEvent{Type: "error", Payload: ev.Error.Error()})
 				return ev.Error
 			}
@@ -292,8 +295,11 @@ func (a *Agent) Run(ctx context.Context, branchID string, userInput string, maxT
 		finalMsg, streamErr := stream.Result()
 		if streamErr != nil {
 			asstMsg.Status = StatusError
-			_ = a.store.AppendNode(asstMsg)
-			_ = a.store.UpdateHead(branchID, asstMsg.ID)
+			if appendErr := a.store.AppendNode(asstMsg); appendErr != nil {
+				a.sink.Emit(AgentEvent{Type: "error", Payload: fmt.Sprintf("persistence failure: %v", appendErr)})
+			} else if headErr := a.store.UpdateHead(branchID, asstMsg.ID); headErr != nil {
+				a.sink.Emit(AgentEvent{Type: "error", Payload: fmt.Sprintf("persistence failure: %v", headErr)})
+			}
 			a.sink.Emit(AgentEvent{Type: "error", Payload: streamErr.Error()})
 			return streamErr
 		}
@@ -305,8 +311,11 @@ func (a *Agent) Run(ctx context.Context, branchID string, userInput string, maxT
 		if ctx.Err() != nil {
 			asstMsg.Status = StatusAborted
 			asstMsg.StopReason = provider.StopReasonAborted
-			_ = a.store.AppendNode(asstMsg)
-			_ = a.store.UpdateHead(branchID, asstMsg.ID)
+			if appendErr := a.store.AppendNode(asstMsg); appendErr != nil {
+				a.sink.Emit(AgentEvent{Type: "error", Payload: fmt.Sprintf("persistence failure: %v", appendErr)})
+			} else if headErr := a.store.UpdateHead(branchID, asstMsg.ID); headErr != nil {
+				a.sink.Emit(AgentEvent{Type: "error", Payload: fmt.Sprintf("persistence failure: %v", headErr)})
+			}
 			a.sink.Emit(AgentEvent{Type: "aborted", Payload: ctx.Err().Error()})
 			return ctx.Err()
 		}

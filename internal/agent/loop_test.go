@@ -509,3 +509,92 @@ func (f *failingStore) LoadBranchContext(branchID string) ([]Message, error) {
 func (f *failingStore) UpdateHead(branchID string, nodeID string) error {
 	return nil
 }
+
+type failingErrorPathStore struct {
+	SessionStore
+}
+
+func (s *failingErrorPathStore) AppendNode(node Message) error {
+	if node.Role == "assistant" {
+		return errors.New("forced append error")
+	}
+	return s.SessionStore.AppendNode(node)
+}
+
+func TestAgentLoop_HardenErrorPaths(t *testing.T) {
+	fixture := `data: {"type": "error", "message": "Usage limit exceeded", "code": "usage_limit_reached"}
+`
+	prov := &mockProvider{
+		fixtures: []string{fixture},
+	}
+	reg := &mockToolRegistry{}
+	store := &failingErrorPathStore{SessionStore: NewMemorySessionStore()}
+	sink := &mockEventSink{}
+	prompt := NewDefaultSystemPromptSource()
+
+	agent := NewAgent(prov, reg, store, prompt, sink, nil, nil)
+
+	err := agent.Run(context.Background(), "main", "hello", 5)
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+
+	if !strings.Contains(err.Error(), "Usage limit exceeded") {
+		t.Errorf("expected original error not to be masked, got: %v", err)
+	}
+
+	foundPersistenceFailure := false
+	sink.mu.Lock()
+	for _, ev := range sink.events {
+		if ev.Type == "error" && strings.Contains(ev.Payload.(string), "persistence failure: forced append error") {
+			foundPersistenceFailure = true
+		}
+	}
+	sink.mu.Unlock()
+
+	if !foundPersistenceFailure {
+		t.Error("expected persistence failure to be reported to the event sink")
+	}
+}
+
+func TestAgentLoop_HardenAbortPath(t *testing.T) {
+	pr, pw := io.Pipe()
+	prov := &cancelMockProvider{pr: pr}
+	reg := &mockToolRegistry{}
+	store := &failingErrorPathStore{SessionStore: NewMemorySessionStore()}
+	sink := &mockEventSink{}
+	prompt := NewDefaultSystemPromptSource()
+
+	agent := NewAgent(prov, reg, store, prompt, sink, nil, nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+
+	go func() {
+		_, _ = pw.Write([]byte("data: {\"type\": \"response.created\", \"response\": {\"id\": \"resp_1\"}}\n\n"))
+		time.Sleep(10 * time.Millisecond)
+		cancel()
+		_ = pw.Close()
+	}()
+
+	err := agent.Run(ctx, "main", "hello", 5)
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("expected context.Canceled, got %v", err)
+	}
+
+	foundPersistenceFailure := false
+	sink.mu.Lock()
+	for _, ev := range sink.events {
+		if ev.Type == "error" && strings.Contains(ev.Payload.(string), "persistence failure: forced append error") {
+			foundPersistenceFailure = true
+		}
+	}
+	sink.mu.Unlock()
+
+	if !foundPersistenceFailure {
+		t.Error("expected persistence failure on abort path to be reported to the event sink")
+	}
+}
