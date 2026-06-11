@@ -8,4 +8,5 @@
 | [ADR-0004](ADR-0004-bubble-tea-tui.md) | Active | Bubble Tea, Lip Gloss, and Bubbles are the v1 TUI stack over a headless core. | Implementing TUI behavior or changing UI/core boundaries. |
 | [ADR-0005](ADR-0005-branching-session-tree.md) | Active | v1 persists parent-linked branching session trees; compaction deferred. | Implementing sessions, branch navigation, or persistence. |
 | [ADR-0006](ADR-0006-single-provider-no-registry.md) | Active | Directly construct the Codex client without registry or lazy-loading abstractions. | Adding a second provider or refactoring model resolution. |
+| [ADR-0007](ADR-0007-agent-loop-tools-execution-model.md) | Active | Parallel tools dispatch, same-path mutation serialization, step cap, DI seams, and bash safety constraints. | Modifying agent loop execution state transitions, tools, or SessionStore. |
 
