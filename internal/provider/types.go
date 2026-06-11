@@ -29,6 +29,7 @@ type ToolSchema struct {
 // ToolCall represents a tool call requested by the model.
 type ToolCall struct {
 	ID        string `json:"id"`
+	CallID    string `json:"call_id"`
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
 }

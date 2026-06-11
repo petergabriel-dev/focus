@@ -82,10 +82,14 @@ func (c *CodexClient) BuildRequest(ctx context.Context, req *Request) (*http.Req
 					})
 				}
 				for _, tc := range msg.ToolCalls {
+					cid := tc.CallID
+					if cid == "" {
+						cid = tc.ID
+					}
 					inputItems = append(inputItems, map[string]any{
 						"type":      "function_call",
 						"id":        tc.ID,
-						"call_id":   tc.ID,
+						"call_id":   cid,
 						"name":      tc.Name,
 						"arguments": tc.Arguments,
 					})
@@ -120,12 +124,10 @@ func (c *CodexClient) BuildRequest(ctx context.Context, req *Request) (*http.Req
 	if len(req.Tools) > 0 {
 		for _, t := range req.Tools {
 			tools = append(tools, map[string]any{
-				"type": "function",
-				"function": map[string]any{
-					"name":        t.Name,
-					"description": t.Description,
-					"parameters":  t.InputSchema,
-				},
+				"type":        "function",
+				"name":        t.Name,
+				"description": t.Description,
+				"parameters":  t.InputSchema,
 			})
 		}
 	}

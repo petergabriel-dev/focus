@@ -29,6 +29,7 @@ const (
 // AgentToolCall represents an assistant requested tool call.
 type AgentToolCall struct {
 	CallID    string `json:"callId"`
+	ItemID    string `json:"itemId"`
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
 	Status    string `json:"status"` // e.g., "pending", "running", "complete"

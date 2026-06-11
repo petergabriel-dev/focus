@@ -8,9 +8,50 @@ import (
 	"os"
 	"time"
 
+	"github.com/petergabriel-dev/focus/internal/agent"
 	"github.com/petergabriel-dev/focus/internal/auth"
 	"github.com/petergabriel-dev/focus/internal/provider"
+	"github.com/petergabriel-dev/focus/internal/tools"
 )
+
+type cliEventSink struct{}
+
+func (cliEventSink) Emit(ev agent.AgentEvent) {
+	switch ev.Type {
+	case "text_delta":
+		if delta, ok := ev.Payload.(string); ok {
+			fmt.Print(delta)
+			os.Stdout.Sync()
+		}
+	case "tool_call_start":
+		if tc, ok := ev.Payload.(*provider.ToolCall); ok {
+			fmt.Printf("\n[Calling Tool: %s (ID: %s) with arguments: ", tc.Name, tc.ID)
+			os.Stdout.Sync()
+		}
+	case "tool_call_delta":
+		if delta, ok := ev.Payload.(string); ok {
+			fmt.Print(delta)
+			os.Stdout.Sync()
+		}
+	case "tool_call_end":
+		fmt.Println("]")
+		os.Stdout.Sync()
+	case "tool_exec_start":
+		if count, ok := ev.Payload.(int); ok {
+			fmt.Printf("[Executing %d tool(s) in parallel...]\n", count)
+			os.Stdout.Sync()
+		}
+	case "tool_exec_done":
+		fmt.Println("[Tool execution finished.]")
+		os.Stdout.Sync()
+	case "error":
+		if errMsg, ok := ev.Payload.(string); ok {
+			fmt.Fprintf(os.Stderr, "\n[Error: %s]\n", errMsg)
+		}
+	case "aborted":
+		fmt.Println("\n[Execution Aborted]")
+	}
+}
 
 func main() {
 	if len(os.Args) < 2 {
@@ -117,6 +158,65 @@ func main() {
 			os.Exit(1)
 		}
 
+	case "agent":
+		agentCmd := flag.NewFlagSet("agent", flag.ExitOnError)
+		_ = agentCmd.Parse(os.Args[2:])
+
+		args := agentCmd.Args()
+		if len(args) < 1 {
+			fmt.Fprintln(os.Stderr, "Usage: focus agent <prompt>")
+			os.Exit(1)
+		}
+		prompt := args[0]
+
+		ctx := context.Background()
+		creds, err := auth.EnsureValid(ctx)
+		if err != nil {
+			if errors.Is(err, auth.ErrNoCredentials) {
+				fmt.Fprintln(os.Stderr, "Not logged in. Please run 'focus login' to authenticate.")
+				os.Exit(1)
+			}
+			if errors.Is(err, auth.ErrNeedsReLogin) {
+				fmt.Fprintln(os.Stderr, "Session expired or invalid. Please run 'focus login' to re-authenticate.")
+				os.Exit(1)
+			}
+			fmt.Fprintf(os.Stderr, "Error checking authentication status: %v\n", err)
+			os.Exit(1)
+		}
+
+		// Initialize active working directory and real OS components
+		fs := tools.RealFileSystem{}
+		runner := tools.NewRealProcessRunner()
+		cwd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error getting current working directory: %v\n", err)
+			os.Exit(1)
+		}
+
+		pm := tools.NewPathMutex()
+		readTool := tools.NewReadTool(fs, cwd)
+		writeTool := tools.NewWriteTool(fs, cwd, pm)
+		editTool := tools.NewEditTool(fs, cwd, pm)
+		bashTool := tools.NewBashTool(fs, runner, cwd)
+
+		registry := tools.NewRegistry(readTool, writeTool, editTool, bashTool)
+		store := agent.NewMemorySessionStore()
+		promptSource := agent.NewDefaultSystemPromptSource()
+		sink := cliEventSink{}
+
+		client := provider.NewCodexClient(creds, nil)
+		loopAgent := agent.NewAgent(client, registry, store, promptSource, sink, nil, nil)
+
+		// Create branch context
+		_ = store.UpdateHead("main", "")
+
+		err = loopAgent.Run(ctx, "main", prompt, 25)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "\nAgent loop execution error: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println()
+
 	case "version", "-version", "--version":
 		fmt.Println("focus v0.1.0")
 
@@ -138,6 +238,7 @@ func printUsage() {
 	fmt.Println()
 	fmt.Println("Commands:")
 	fmt.Println("  chat      Stream response for a user prompt")
+	fmt.Println("  agent     Run a multi-turn agent loop for a user prompt")
 	fmt.Println("  login     Authenticate with OpenAI Codex (browser flow)")
 	fmt.Println("  whoami    Report the authenticated account ID and token status")
 	fmt.Println("  version   Show version information")

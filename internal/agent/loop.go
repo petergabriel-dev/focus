@@ -80,8 +80,13 @@ func toProviderTranscript(messages []Message) []provider.TranscriptMessage {
 			case PartText:
 				textParts = append(textParts, p.Text)
 			case PartToolCall:
+				itemID := p.ToolCall.ItemID
+				if itemID == "" {
+					itemID = p.ToolCall.CallID
+				}
 				pm.ToolCalls = append(pm.ToolCalls, provider.ToolCall{
-					ID:        p.ToolCall.CallID,
+					ID:        itemID,
+					CallID:    p.ToolCall.CallID,
 					Name:      p.ToolCall.Name,
 					Arguments: p.ToolCall.Arguments,
 				})
@@ -230,25 +235,46 @@ func (a *Agent) Run(ctx context.Context, branchID string, userInput string, maxT
 
 			case provider.EventToolCallStart:
 				tc := AgentToolCall{
-					CallID: ev.ToolCall.ID,
+					CallID: ev.ToolCall.CallID,
+					ItemID: ev.ToolCall.ID,
 					Name:   ev.ToolCall.Name,
 					Status: "pending",
+				}
+				if tc.CallID == "" {
+					tc.CallID = ev.ToolCall.ID
+				}
+				if tc.ItemID == "" {
+					tc.ItemID = ev.ToolCall.CallID
 				}
 				asstMsg.Content = append(asstMsg.Content, ContentPart{
 					Type:     PartToolCall,
 					ToolCall: &tc,
 				})
-				toolCallIndices[ev.ToolCall.ID] = len(asstMsg.Content) - 1
+				idx := len(asstMsg.Content) - 1
+				if ev.ToolCall.ID != "" {
+					toolCallIndices[ev.ToolCall.ID] = idx
+				}
+				if ev.ToolCall.CallID != "" {
+					toolCallIndices[ev.ToolCall.CallID] = idx
+				}
 				a.sink.Emit(AgentEvent{Type: "tool_call_start", Payload: ev.ToolCall})
 
 			case provider.EventToolCallDelta:
-				if idx, ok := toolCallIndices[ev.ToolCall.ID]; ok {
+				key := ev.ToolCall.ID
+				if key == "" {
+					key = ev.ToolCall.CallID
+				}
+				if idx, ok := toolCallIndices[key]; ok {
 					asstMsg.Content[idx].ToolCall.Arguments += ev.Delta
 				}
 				a.sink.Emit(AgentEvent{Type: "tool_call_delta", Payload: ev.Delta})
 
 			case provider.EventToolCallEnd:
-				if idx, ok := toolCallIndices[ev.ToolCall.ID]; ok {
+				key := ev.ToolCall.ID
+				if key == "" {
+					key = ev.ToolCall.CallID
+				}
+				if idx, ok := toolCallIndices[key]; ok {
 					asstMsg.Content[idx].ToolCall.Status = "ready"
 				}
 				a.sink.Emit(AgentEvent{Type: "tool_call_end", Payload: ev.ToolCall})

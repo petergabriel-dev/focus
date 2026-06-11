@@ -115,11 +115,20 @@ func NewStream(ctx context.Context, body io.ReadCloser) *Stream {
 							eventsChan <- Event{Type: EventTextStart, Message: &output}
 						} else if itemType == "function_call" {
 							id, _ := item["id"].(string)
+							callID, _ := item["call_id"].(string)
 							name, _ := item["name"].(string)
-							tc := ToolCall{ID: id, Name: name}
+
+							tc := ToolCall{ID: id, CallID: callID, Name: name}
 							output.ToolCalls = append(output.ToolCalls, tc)
 							idx := len(output.ToolCalls) - 1
-							toolCallIndices[id] = idx
+
+							if id != "" {
+								toolCallIndices[id] = idx
+							}
+							if callID != "" {
+								toolCallIndices[callID] = idx
+							}
+
 							eventsChan <- Event{
 								Type:     EventToolCallStart,
 								Message:  &output,
@@ -136,9 +145,16 @@ func NewStream(ctx context.Context, body io.ReadCloser) *Stream {
 				}
 
 			case "response.function_call_arguments.delta":
+				itemID, _ := parsed["item_id"].(string)
 				callID, _ := parsed["call_id"].(string)
 				delta, _ := parsed["delta"].(string)
-				if idx, ok := toolCallIndices[callID]; ok {
+
+				key := itemID
+				if key == "" {
+					key = callID
+				}
+
+				if idx, ok := toolCallIndices[key]; ok {
 					output.ToolCalls[idx].Arguments += delta
 					eventsChan <- Event{
 						Type:     EventToolCallDelta,
@@ -155,7 +171,18 @@ func NewStream(ctx context.Context, body io.ReadCloser) *Stream {
 							eventsChan <- Event{Type: EventTextEnd, Message: &output}
 						} else if itemType == "function_call" {
 							id, _ := item["id"].(string)
-							if idx, ok := toolCallIndices[id]; ok {
+							callID, _ := item["call_id"].(string)
+
+							var idx int
+							var ok bool
+							if id != "" {
+								idx, ok = toolCallIndices[id]
+							}
+							if !ok && callID != "" {
+								idx, ok = toolCallIndices[callID]
+							}
+
+							if ok {
 								if args, ok := item["arguments"].(string); ok && args != "" {
 									output.ToolCalls[idx].Arguments = args
 								}
