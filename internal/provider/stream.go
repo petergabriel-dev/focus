@@ -108,6 +108,18 @@ func NewStream(ctx context.Context, body io.ReadCloser) *Stream {
 					}
 				}
 
+			case "response.reasoning_summary_part.added", "reasoning_summary_part.added":
+				eventsChan <- Event{Type: EventThinkingStart, Message: &output}
+
+			case "response.reasoning_summary_text.delta", "reasoning_summary_text.delta",
+				"response.reasoning_text.delta", "reasoning_text.delta":
+				if delta, ok := parsed["delta"].(string); ok {
+					eventsChan <- Event{Type: EventThinkingDelta, Delta: delta, Message: &output}
+				}
+
+			case "response.reasoning_summary_part.done", "reasoning_summary_part.done":
+				eventsChan <- Event{Type: EventThinkingEnd, Message: &output}
+
 			case "response.output_item.added":
 				if item, ok := parsed["item"].(map[string]any); ok {
 					if itemType, ok := item["type"].(string); ok {

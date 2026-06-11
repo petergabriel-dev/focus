@@ -236,3 +236,65 @@ func TestStreamMalformedJSON(t *testing.T) {
 		t.Fatal("Expected error from Result, got nil")
 	}
 }
+
+func TestStreamWithThinking(t *testing.T) {
+	fixture := `data: {"type": "response.created", "response": {"id": "resp_123"}}
+
+data: {"type": "response.reasoning_summary_part.added"}
+
+data: {"type": "response.reasoning_summary_text.delta", "delta": "thinking about"}
+
+data: {"type": "response.reasoning_text.delta", "delta": " code design"}
+
+data: {"type": "response.reasoning_summary_part.done"}
+
+data: {"type": "response.completed", "response": {"id": "resp_123", "status": "completed"}}
+`
+
+	body := io.NopCloser(strings.NewReader(fixture))
+	stream := NewStream(context.Background(), body)
+
+	var events []Event
+	for ev := range stream.Events {
+		events = append(events, ev)
+	}
+
+	// Expected events:
+	// 1. ThinkingStart (from response.reasoning_summary_part.added)
+	// 2. ThinkingDelta ("thinking about")
+	// 3. ThinkingDelta (" code design")
+	// 4. ThinkingEnd (from response.reasoning_summary_part.done)
+	// 5. Done (from response.completed)
+	if len(events) != 5 {
+		t.Fatalf("Expected 5 events, got %d", len(events))
+	}
+
+	if events[0].Type != EventThinkingStart {
+		t.Errorf("Expected event 0 to be ThinkingStart, got %v", events[0].Type)
+	}
+
+	if events[1].Type != EventThinkingDelta || events[1].Delta != "thinking about" {
+		t.Errorf("Expected event 1 to be ThinkingDelta 'thinking about', got %v %q", events[1].Type, events[1].Delta)
+	}
+
+	if events[2].Type != EventThinkingDelta || events[2].Delta != " code design" {
+		t.Errorf("Expected event 2 to be ThinkingDelta ' code design', got %v %q", events[2].Type, events[2].Delta)
+	}
+
+	if events[3].Type != EventThinkingEnd {
+		t.Errorf("Expected event 3 to be ThinkingEnd, got %v", events[3].Type)
+	}
+
+	if events[4].Type != EventDone {
+		t.Errorf("Expected event 4 to be Done, got %v", events[4].Type)
+	}
+
+	msg, err := stream.Result()
+	if err != nil {
+		t.Fatalf("Expected no error, got %v", err)
+	}
+	if msg.ResponseID != "resp_123" {
+		t.Errorf("Expected response ID 'resp_123', got %q", msg.ResponseID)
+	}
+}
+

@@ -105,6 +105,9 @@ const (
 	EventToolCallStart EventType = "ToolCallStart"
 	EventToolCallDelta EventType = "ToolCallDelta"
 	EventToolCallEnd   EventType = "ToolCallEnd"
+	EventThinkingStart EventType = "ThinkingStart"
+	EventThinkingDelta EventType = "ThinkingDelta"
+	EventThinkingEnd   EventType = "ThinkingEnd"
 	EventDone          EventType = "Done"
 	EventError         EventType = "Error"
 )

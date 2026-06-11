@@ -40,17 +40,23 @@ type requestBodyText struct {
 	Verbosity string `json:"verbosity"`
 }
 
+type requestBodyReasoning struct {
+	Effort  string `json:"effort,omitempty"`
+	Summary string `json:"summary"`
+}
+
 type requestBody struct {
-	Model             string          `json:"model"`
-	Store             bool            `json:"store"`
-	Stream            bool            `json:"stream"`
-	Instructions      string          `json:"instructions"`
-	Input             []any           `json:"input"`
-	Text              requestBodyText `json:"text"`
-	Include           []string        `json:"include"`
-	ToolChoice        string          `json:"tool_choice"`
-	ParallelToolCalls bool            `json:"parallel_tool_calls"`
-	Tools             []any           `json:"tools,omitempty"`
+	Model             string                `json:"model"`
+	Store             bool                  `json:"store"`
+	Stream            bool                  `json:"stream"`
+	Instructions      string                `json:"instructions"`
+	Input             []any                 `json:"input"`
+	Text              requestBodyText       `json:"text"`
+	Include           []string              `json:"include"`
+	Reasoning         *requestBodyReasoning `json:"reasoning,omitempty"`
+	ToolChoice        string                `json:"tool_choice"`
+	ParallelToolCalls bool                  `json:"parallel_tool_calls"`
+	Tools             []any                 `json:"tools,omitempty"`
 }
 
 // BuildRequest constructs the HTTP request for the Codex Responses API.
@@ -146,7 +152,10 @@ func (c *CodexClient) BuildRequest(ctx context.Context, req *Request) (*http.Req
 		Text: requestBodyText{
 			Verbosity: "low",
 		},
-		Include:           []string{"reasoning.encrypted_content"},
+		Include: []string{"reasoning.encrypted_content"},
+		Reasoning: &requestBodyReasoning{
+			Summary: "auto",
+		},
 		ToolChoice:        "auto",
 		ParallelToolCalls: true,
 		Tools:             tools,
