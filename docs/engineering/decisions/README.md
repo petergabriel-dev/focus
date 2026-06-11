@@ -9,4 +9,5 @@
 | [ADR-0005](ADR-0005-branching-session-tree.md) | Active | v1 persists parent-linked branching session trees; compaction deferred. | Implementing sessions, branch navigation, or persistence. |
 | [ADR-0006](ADR-0006-single-provider-no-registry.md) | Active | Directly construct the Codex client without registry or lazy-loading abstractions. | Adding a second provider or refactoring model resolution. |
 | [ADR-0007](ADR-0007-agent-loop-tools-execution-model.md) | Active | Parallel tools dispatch, same-path mutation serialization, step cap, DI seams, and bash safety constraints. | Modifying agent loop execution state transitions, tools, or SessionStore. |
+| [ADR-0008](ADR-0008-session-persistence.md) | Active | Session persistence seam & durability model (O_APPEND+fsync vs atomic-replace). | Implementing or refactoring transcript persistence, branch navigation, or session management. |
 
