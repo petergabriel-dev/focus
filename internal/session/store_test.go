@@ -361,3 +361,144 @@ func TestStore_RecoveryMissingHead(t *testing.T) {
 		t.Errorf("expected active node to fall back to node_1, got %s", store.ActiveNodeID())
 	}
 }
+
+func TestStore_WithinSessionOps(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "focus-store-test-ops")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	sessionID := "sess_test"
+	sessDir := filepath.Join(tempDir, "sessions", sessionID)
+	helperCreateSessionFiles(t, sessDir, sessionID)
+
+	t1 := time.Date(2026, 6, 11, 12, 0, 0, 0, time.UTC)
+	store, err := NewStore(sessDir, func() time.Time { return t1 })
+	if err != nil {
+		t.Fatalf("failed to create Store: %v", err)
+	}
+
+	// 1. Build a basic linear tree: root -> child1
+	root := agent.Message{
+		ID:        "root",
+		ParentID:  "",
+		CreatedAt: t1,
+		Status:    agent.StatusComplete,
+	}
+	_ = store.AppendNode(root)
+	_ = store.UpdateHead("main", "root")
+
+	child1 := agent.Message{
+		ID:        "child1",
+		ParentID:  "root",
+		CreatedAt: t1.Add(time.Second),
+		Status:    agent.StatusComplete,
+	}
+	_ = store.AppendNode(child1)
+	_ = store.UpdateHead("main", "child1")
+
+	// 2. Branch at a historical node (root) to create a new branch 'feature'
+	if err := store.BranchAt("root", "feature"); err != nil {
+		t.Fatalf("BranchAt failed: %v", err)
+	}
+
+	if store.ActiveBranchID() != "feature" {
+		t.Errorf("expected active branch to be 'feature', got %s", store.ActiveBranchID())
+	}
+	if store.ActiveNodeID() != "root" {
+		t.Errorf("expected active node to be 'root', got %s", store.ActiveNodeID())
+	}
+
+	// 3. Append to the new 'feature' branch. This creates divergent children under root (child1 vs child2).
+	child2 := agent.Message{
+		ID:        "child2",
+		ParentID:  "root",
+		CreatedAt: t1.Add(time.Second * 2),
+		Status:    agent.StatusComplete,
+	}
+	if err := store.AppendNode(child2); err != nil {
+		t.Fatalf("failed to AppendNode child2: %v", err)
+	}
+	if err := store.UpdateHead("feature", "child2"); err != nil {
+		t.Fatalf("failed to UpdateHead feature: %v", err)
+	}
+
+	// Verify divergent children
+	ctxFeature, _ := store.LoadBranchContext("feature")
+	if len(ctxFeature) != 2 || ctxFeature[0].ID != "root" || ctxFeature[1].ID != "child2" {
+		t.Errorf("incorrect feature context: %+v", ctxFeature)
+	}
+
+	ctxMain, _ := store.LoadBranchContext("main")
+	if len(ctxMain) != 2 || ctxMain[0].ID != "root" || ctxMain[1].ID != "child1" {
+		t.Errorf("incorrect main context: %+v", ctxMain)
+	}
+
+	// 4. Switch branch back to 'main' and verify the active leaf updates
+	if err := store.SwitchBranch("main"); err != nil {
+		t.Fatalf("SwitchBranch main failed: %v", err)
+	}
+	if store.ActiveBranchID() != "main" {
+		t.Errorf("expected active branch 'main', got %s", store.ActiveBranchID())
+	}
+	if store.ActiveNodeID() != "child1" {
+		t.Errorf("expected active node 'child1', got %s", store.ActiveNodeID())
+	}
+
+	// Append under main and ensure it extends main
+	child3 := agent.Message{
+		ID:        "child3",
+		ParentID:  "child1",
+		CreatedAt: t1.Add(time.Second * 3),
+		Status:    agent.StatusComplete,
+	}
+	_ = store.AppendNode(child3)
+	_ = store.UpdateHead("main", "child3")
+
+	ctxMainUpdated, _ := store.LoadBranchContext("main")
+	if len(ctxMainUpdated) != 3 || ctxMainUpdated[2].ID != "child3" {
+		t.Errorf("expected main context to be root->child1->child3, got: %+v", ctxMainUpdated)
+	}
+
+	// 5. Navigation read-only-ness and movement
+	// Navigate to parent of child3 (should be child1)
+	next, err := store.Navigate("parent", "")
+	if err != nil {
+		t.Fatalf("Navigate parent failed: %v", err)
+	}
+	if next != "child1" {
+		t.Errorf("expected navigated node to be child1, got %s", next)
+	}
+	if store.ActiveNodeID() != "child1" {
+		t.Errorf("expected active node to update to child1, got %s", store.ActiveNodeID())
+	}
+
+	// Ensure branch heads did not change
+	reloadedBranchesData, _ := os.ReadFile(filepath.Join(sessDir, "branches.json"))
+	var reloadedBranches BranchesFile
+	_ = json.Unmarshal(reloadedBranchesData, &reloadedBranches)
+	if reloadedBranches.Branches["main"].HeadNodeID != "child3" {
+		t.Errorf("branch head mutated during navigation! expected child3, got %s", reloadedBranches.Branches["main"].HeadNodeID)
+	}
+
+	// Navigate to child of child1 (should navigate to child3 since it's the only child)
+	next, err = store.Navigate("child", "")
+	if err != nil {
+		t.Fatalf("Navigate child failed: %v", err)
+	}
+	if next != "child3" {
+		t.Errorf("expected child navigate to yield child3, got %s", next)
+	}
+
+	// Navigate to sibling of child2 (should navigate to child1 since parent is root)
+	// First navigate to child2
+	_, _ = store.Navigate("node", "child2")
+	next, err = store.Navigate("sibling", "")
+	if err != nil {
+		t.Fatalf("Navigate sibling failed: %v", err)
+	}
+	if next != "child1" {
+		t.Errorf("expected sibling of child2 to navigate to child1, got %s", next)
+	}
+}
