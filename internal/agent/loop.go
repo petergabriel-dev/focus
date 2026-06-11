@@ -1,0 +1,393 @@
+package agent
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/petergabriel-dev/focus/internal/provider"
+	"github.com/petergabriel-dev/focus/internal/tools"
+)
+
+// Provider matches the interface of provider.CodexClient for testing.
+type Provider interface {
+	Stream(ctx context.Context, req *provider.Request) (*provider.Stream, error)
+}
+
+// ToolRegistry matches the interface of tools.Registry for testing.
+type ToolRegistry interface {
+	Definitions() []tools.ToolDefinition
+	Run(ctx context.Context, call tools.Call) tools.ToolResult
+}
+
+// Agent orchestrates the headless multi-turn coding loop.
+type Agent struct {
+	provider     Provider
+	registry     ToolRegistry
+	store        SessionStore
+	promptSource SystemPromptSource
+	sink         EventSink
+	clock        func() time.Time
+	idGen        func() string
+}
+
+func defaultIDGen() string {
+	bytes := make([]byte, 16)
+	_, _ = rand.Read(bytes)
+	return hex.EncodeToString(bytes)
+}
+
+// NewAgent creates a new Agent instance.
+func NewAgent(
+	prov Provider,
+	reg ToolRegistry,
+	store SessionStore,
+	prompt SystemPromptSource,
+	sink EventSink,
+	clock func() time.Time,
+	idGen func() string,
+) *Agent {
+	if clock == nil {
+		clock = time.Now
+	}
+	if idGen == nil {
+		idGen = defaultIDGen
+	}
+	return &Agent{
+		provider:     prov,
+		registry:     reg,
+		store:        store,
+		promptSource: prompt,
+		sink:         sink,
+		clock:        clock,
+		idGen:        idGen,
+	}
+}
+
+func toProviderTranscript(messages []Message) []provider.TranscriptMessage {
+	var transcript []provider.TranscriptMessage
+	for _, m := range messages {
+		pm := provider.TranscriptMessage{
+			Role: m.Role,
+		}
+		var textParts []string
+		for _, p := range m.Content {
+			switch p.Type {
+			case PartText:
+				textParts = append(textParts, p.Text)
+			case PartToolCall:
+				pm.ToolCalls = append(pm.ToolCalls, provider.ToolCall{
+					ID:        p.ToolCall.CallID,
+					Name:      p.ToolCall.Name,
+					Arguments: p.ToolCall.Arguments,
+				})
+			case PartToolResult:
+				pm.Results = append(pm.Results, provider.ToolResult{
+					CallID:  p.ToolResult.CallID,
+					Name:    p.ToolResult.Name,
+					Content: p.ToolResult.Content,
+					IsError: p.ToolResult.IsError,
+				})
+			}
+		}
+		pm.Content = strings.Join(textParts, "\n")
+		transcript = append(transcript, pm)
+	}
+	return transcript
+}
+
+// Run executes a user turn on the specified branch.
+// It iterates until a terminal state is reached or maxTurnSteps is hit.
+func (a *Agent) Run(ctx context.Context, branchID string, userInput string, maxTurnSteps int) error {
+	if maxTurnSteps <= 0 {
+		maxTurnSteps = 25
+	}
+
+	a.sink.Emit(AgentEvent{Type: "turn_start", Payload: branchID})
+
+	// 1. Resolve branch head
+	contextMessages, err := a.store.LoadBranchContext(branchID)
+	if err != nil {
+		a.sink.Emit(AgentEvent{Type: "error", Payload: err.Error()})
+		return fmt.Errorf("load branch context: %w", err)
+	}
+
+	var headNodeID string
+	if len(contextMessages) > 0 {
+		headNodeID = contextMessages[len(contextMessages)-1].ID
+	}
+
+	turnID := a.idGen()
+
+	// 2. Append User message if provided
+	if userInput != "" {
+		userMsg := Message{
+			ID:        a.idGen(),
+			ParentID:  headNodeID,
+			TurnID:    turnID,
+			Role:      "user",
+			CreatedAt: a.clock(),
+			Content: []ContentPart{
+				{Type: PartText, Text: userInput},
+			},
+			Status: StatusComplete,
+		}
+
+		if appendErr := a.store.AppendNode(userMsg); appendErr != nil {
+			a.sink.Emit(AgentEvent{Type: "error", Payload: appendErr.Error()})
+			return fmt.Errorf("append user node: %w", appendErr)
+		}
+		if headErr := a.store.UpdateHead(branchID, userMsg.ID); headErr != nil {
+			a.sink.Emit(AgentEvent{Type: "error", Payload: headErr.Error()})
+			return fmt.Errorf("update head to user node: %w", headErr)
+		}
+		headNodeID = userMsg.ID
+		a.sink.Emit(AgentEvent{Type: "user_message_appended", Payload: userMsg})
+	} else if len(contextMessages) > 0 {
+		// Retain active turnID if continuing
+		turnID = contextMessages[len(contextMessages)-1].TurnID
+	}
+
+	// Multi-turn loop
+	for step := 0; step < maxTurnSteps; step++ {
+		// Check context cancellation before provider call
+		if err := ctx.Err(); err != nil {
+			a.sink.Emit(AgentEvent{Type: "aborted", Payload: err.Error()})
+			return err
+		}
+
+		// Load updated branch context
+		contextMessages, err = a.store.LoadBranchContext(branchID)
+		if err != nil {
+			return fmt.Errorf("load branch context step %d: %w", step, err)
+		}
+
+		// Resolve system prompt
+		prompt, err := a.promptSource.ResolvePrompt()
+		if err != nil {
+			return fmt.Errorf("resolve prompt: %w", err)
+		}
+
+		// Gather tool schemas
+		var schemas []provider.ToolSchema
+		for _, def := range a.registry.Definitions() {
+			schemas = append(schemas, provider.ToolSchema{
+				Name:        def.Name,
+				Description: def.Description,
+				InputSchema: def.InputSchema,
+			})
+		}
+
+		// Call provider stream
+		req := &provider.Request{
+			Model:        provider.DefaultModel(),
+			SystemPrompt: prompt,
+			Transcript:   toProviderTranscript(contextMessages),
+			Tools:        schemas,
+		}
+
+		stream, err := a.provider.Stream(ctx, req)
+		if err != nil {
+			a.sink.Emit(AgentEvent{Type: "error", Payload: err.Error()})
+			return err
+		}
+
+		// Stream assistant output
+		asstMsg := Message{
+			ID:        a.idGen(),
+			ParentID:  headNodeID,
+			TurnID:    turnID,
+			Role:      "assistant",
+			CreatedAt: a.clock(),
+			Status:    StatusStreaming,
+		}
+
+		a.sink.Emit(AgentEvent{Type: "assistant_stream_start", Payload: asstMsg})
+
+		// Keep track of tool calls by ID
+		toolCallIndices := make(map[string]int)
+
+		for ev := range stream.Events {
+			switch ev.Type {
+			case provider.EventTextStart:
+				asstMsg.Content = append(asstMsg.Content, ContentPart{
+					Type: PartText,
+				})
+				a.sink.Emit(AgentEvent{Type: "text_start", Payload: &asstMsg})
+
+			case provider.EventTextDelta:
+				if len(asstMsg.Content) > 0 {
+					lastIdx := len(asstMsg.Content) - 1
+					if asstMsg.Content[lastIdx].Type == PartText {
+						asstMsg.Content[lastIdx].Text += ev.Delta
+					}
+				}
+				a.sink.Emit(AgentEvent{Type: "text_delta", Payload: ev.Delta})
+
+			case provider.EventToolCallStart:
+				tc := AgentToolCall{
+					CallID: ev.ToolCall.ID,
+					Name:   ev.ToolCall.Name,
+					Status: "pending",
+				}
+				asstMsg.Content = append(asstMsg.Content, ContentPart{
+					Type:     PartToolCall,
+					ToolCall: &tc,
+				})
+				toolCallIndices[ev.ToolCall.ID] = len(asstMsg.Content) - 1
+				a.sink.Emit(AgentEvent{Type: "tool_call_start", Payload: ev.ToolCall})
+
+			case provider.EventToolCallDelta:
+				if idx, ok := toolCallIndices[ev.ToolCall.ID]; ok {
+					asstMsg.Content[idx].ToolCall.Arguments += ev.Delta
+				}
+				a.sink.Emit(AgentEvent{Type: "tool_call_delta", Payload: ev.Delta})
+
+			case provider.EventToolCallEnd:
+				if idx, ok := toolCallIndices[ev.ToolCall.ID]; ok {
+					asstMsg.Content[idx].ToolCall.Status = "ready"
+				}
+				a.sink.Emit(AgentEvent{Type: "tool_call_end", Payload: ev.ToolCall})
+
+			case provider.EventError:
+				asstMsg.Status = StatusError
+				_ = a.store.AppendNode(asstMsg)
+				_ = a.store.UpdateHead(branchID, asstMsg.ID)
+				a.sink.Emit(AgentEvent{Type: "error", Payload: ev.Error.Error()})
+				return ev.Error
+			}
+		}
+
+		// Finalize stream message
+		finalMsg, streamErr := stream.Result()
+		if streamErr != nil {
+			asstMsg.Status = StatusError
+			_ = a.store.AppendNode(asstMsg)
+			_ = a.store.UpdateHead(branchID, asstMsg.ID)
+			a.sink.Emit(AgentEvent{Type: "error", Payload: streamErr.Error()})
+			return streamErr
+		}
+
+		asstMsg.Usage = finalMsg.Usage
+		asstMsg.StopReason = finalMsg.StopReason
+
+		// Handle context cancellation after stream completes
+		if ctx.Err() != nil {
+			asstMsg.Status = StatusAborted
+			asstMsg.StopReason = provider.StopReasonAborted
+			_ = a.store.AppendNode(asstMsg)
+			_ = a.store.UpdateHead(branchID, asstMsg.ID)
+			a.sink.Emit(AgentEvent{Type: "aborted", Payload: ctx.Err().Error()})
+			return ctx.Err()
+		}
+
+		asstMsg.Status = StatusComplete
+
+		if appendErr := a.store.AppendNode(asstMsg); appendErr != nil {
+			return fmt.Errorf("append assistant node: %w", appendErr)
+		}
+		if headErr := a.store.UpdateHead(branchID, asstMsg.ID); headErr != nil {
+			return fmt.Errorf("update head to assistant node: %w", headErr)
+		}
+		headNodeID = asstMsg.ID
+		a.sink.Emit(AgentEvent{Type: "assistant_stream_done", Payload: asstMsg})
+
+		// State check
+		switch asstMsg.StopReason {
+		case provider.StopReasonStop:
+			// Turn completed successfully!
+			a.sink.Emit(AgentEvent{Type: "turn_done", Payload: branchID})
+			return nil
+
+		case provider.StopReasonLength:
+			// Limit reached - stops in recoverable AwaitUser state
+			a.sink.Emit(AgentEvent{Type: "length_reached", Payload: branchID})
+			return nil
+
+		case provider.StopReasonToolUse:
+			// Dispatch tools in parallel
+			var toolCalls []AgentToolCall
+			for _, part := range asstMsg.Content {
+				if part.Type == PartToolCall {
+					toolCalls = append(toolCalls, *part.ToolCall)
+				}
+			}
+
+			if len(toolCalls) == 0 {
+				a.sink.Emit(AgentEvent{Type: "turn_done", Payload: branchID})
+				return nil
+			}
+
+			a.sink.Emit(AgentEvent{Type: "tool_exec_start", Payload: len(toolCalls)})
+
+			results := make([]tools.ToolResult, len(toolCalls))
+			var wg sync.WaitGroup
+
+			for i, tc := range toolCalls {
+				wg.Add(1)
+				go func(idx int, call AgentToolCall) {
+					defer wg.Done()
+					results[idx] = a.registry.Run(ctx, tools.Call{
+						ID:        call.CallID,
+						Name:      call.Name,
+						Arguments: call.Arguments,
+					})
+				}(i, tc)
+			}
+			wg.Wait()
+
+			// Check cancellation after tools finish execution
+			if ctx.Err() != nil {
+				a.sink.Emit(AgentEvent{Type: "aborted", Payload: ctx.Err().Error()})
+				return ctx.Err()
+			}
+
+			// Append results in exact assistant-message call order (deterministic)
+			for _, res := range results {
+				resultMsg := Message{
+					ID:        a.idGen(),
+					ParentID:  headNodeID,
+					TurnID:    turnID,
+					Role:      "toolResult",
+					CreatedAt: a.clock(),
+					Content: []ContentPart{
+						{
+							Type: PartToolResult,
+							ToolResult: &AgentToolResult{
+								CallID:   res.CallID,
+								Name:     res.Name,
+								Content:  res.Content,
+								IsError:  res.IsError,
+								Metadata: res.Metadata,
+							},
+						},
+					},
+					Status: StatusComplete,
+				}
+
+				if appendErr := a.store.AppendNode(resultMsg); appendErr != nil {
+					return fmt.Errorf("append tool result node: %w", appendErr)
+				}
+				if headErr := a.store.UpdateHead(branchID, resultMsg.ID); headErr != nil {
+					return fmt.Errorf("update head to tool result: %w", headErr)
+				}
+				headNodeID = resultMsg.ID
+			}
+
+			a.sink.Emit(AgentEvent{Type: "tool_exec_done", Payload: len(toolCalls)})
+
+		default:
+			// Unexpected stop reason or error
+			a.sink.Emit(AgentEvent{Type: "turn_done", Payload: branchID})
+			return nil
+		}
+	}
+
+	// If step counter runs out, we transition to recoverable AwaitUser without error
+	a.sink.Emit(AgentEvent{Type: "step_cap_reached", Payload: branchID})
+	return nil
+}
