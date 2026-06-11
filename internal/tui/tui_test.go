@@ -396,5 +396,56 @@ func TestTUI_SlashCommands(t *testing.T) {
 	}
 }
 
+func TestTUI_ModelSelector(t *testing.T) {
+	a, tempDir := setupTUIApp(t)
+	defer os.RemoveAll(tempDir)
+
+	m := NewModel(a)
+
+	if a.ActiveModel().ID != "gpt-5.4" {
+		t.Errorf("expected default model 'gpt-5.4', got %q", a.ActiveModel().ID)
+	}
+
+	newModel, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlL})
+	updatedModel := newModel.(Model)
+
+	if updatedModel.activeOverlay != overlayModelSelector {
+		t.Errorf("expected activeOverlay to be overlayModelSelector, got %d", updatedModel.activeOverlay)
+	}
+	if len(updatedModel.overlayItems) != 4 {
+		t.Fatalf("expected 4 model options, got %d", len(updatedModel.overlayItems))
+	}
+
+	updatedModel.overlayCursor = 3
+	newModel, _ = updatedModel.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updatedModel = newModel.(Model)
+
+	if updatedModel.activeOverlay != overlayNone {
+		t.Error("expected overlay to close after selecting model")
+	}
+	if a.ActiveModel().ID != "gpt-5.5" {
+		t.Errorf("expected active model to switch to 'gpt-5.5', got %q", a.ActiveModel().ID)
+	}
+
+	newModel, _ = updatedModel.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
+	updatedModel = newModel.(Model)
+
+	if a.ActiveModel().ID != "gpt-5.3-codex-spark" {
+		t.Errorf("expected cycled active model to be 'gpt-5.3-codex-spark', got %q", a.ActiveModel().ID)
+	}
+
+	newModel, _ = updatedModel.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
+	updatedModel = newModel.(Model)
+	if a.ActiveModel().ID != "gpt-5.4" {
+		t.Errorf("expected cycled active model to be 'gpt-5.4', got %q", a.ActiveModel().ID)
+	}
+
+	viewStr := updatedModel.View()
+	if !strings.Contains(viewStr, "Model: gpt-5.4") {
+		t.Errorf("expected header to contain 'Model: gpt-5.4', got: %q", viewStr)
+	}
+}
+
+
 
 

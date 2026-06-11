@@ -359,6 +359,42 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.KeyCtrlC:
 			return m, tea.Quit
 
+		case tea.KeyCtrlL:
+			m.activeOverlay = overlayModelSelector
+			m.overlayCursor = 0
+			m.overlayItems = []string{
+				"gpt-5.3-codex-spark",
+				"gpt-5.4",
+				"gpt-5.4-mini",
+				"gpt-5.5",
+			}
+			activeID := m.app.ActiveModel().ID
+			for idx, item := range m.overlayItems {
+				if item == activeID {
+					m.overlayCursor = idx
+					break
+				}
+			}
+			return m, nil
+
+		case tea.KeyCtrlP:
+			active := m.app.ActiveModel().ID
+			var nextModel provider.Model
+			switch active {
+			case "gpt-5.3-codex-spark":
+				nextModel = provider.ModelGPT54
+			case "gpt-5.4":
+				nextModel = provider.ModelGPT54Mini
+			case "gpt-5.4-mini":
+				nextModel = provider.ModelGPT55
+			case "gpt-5.5":
+				nextModel = provider.ModelGPT53CodexSpark
+			default:
+				nextModel = provider.ModelGPT54
+			}
+			m.app.SetActiveModel(nextModel)
+			return m, nil
+
 		case tea.KeyEsc:
 			if m.status == "streaming" || m.status == "thinking" || strings.HasPrefix(m.status, "tool:") {
 				m.status = "aborting"
@@ -669,7 +705,7 @@ func (m Model) View() string {
 	}
 
 	// 5. Footer
-	footerText := "Enter: Send | Shift+Enter: Newline | Esc: Abort | Shift+Tab: Toggle Thinking | Ctrl+O: Toggle Tool | Ctrl+C: Quit"
+	footerText := "Enter: Send | Shift+Enter: Newline | Esc: Abort | Shift+Tab: Toggle Thinking | Ctrl+O: Toggle Tool | Ctrl+L: Models | Ctrl+C: Quit"
 	sb.WriteString(styleFooter.Render(footerText))
 
 	return sb.String()
