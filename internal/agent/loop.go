@@ -33,6 +33,7 @@ type Agent struct {
 	sink         EventSink
 	clock        func() time.Time
 	idGen        func() string
+	Model        provider.Model
 }
 
 func defaultIDGen() string {
@@ -190,8 +191,12 @@ func (a *Agent) Run(ctx context.Context, branchID string, userInput string, maxT
 		}
 
 		// Call provider stream
+		model := a.Model
+		if model.ID == "" {
+			model = provider.DefaultModel()
+		}
 		req := &provider.Request{
-			Model:        provider.DefaultModel(),
+			Model:        model,
 			SystemPrompt: prompt,
 			Transcript:   toProviderTranscript(contextMessages),
 			Tools:        schemas,

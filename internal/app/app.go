@@ -1,0 +1,320 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"sync"
+
+	"github.com/petergabriel-dev/focus/internal/agent"
+	"github.com/petergabriel-dev/focus/internal/auth"
+	"github.com/petergabriel-dev/focus/internal/provider"
+	"github.com/petergabriel-dev/focus/internal/session"
+	"github.com/petergabriel-dev/focus/internal/tools"
+)
+
+// UIEvent represents any event sent from the agent run to the UI channel.
+type UIEvent interface {
+	isUIEvent()
+}
+
+type TextDeltaMsg struct {
+	Delta string
+}
+
+func (TextDeltaMsg) isUIEvent() {}
+
+type ThinkingDeltaMsg struct {
+	Delta string
+}
+
+func (ThinkingDeltaMsg) isUIEvent() {}
+
+type ToolCallStartMsg struct {
+	Name string
+	ID   string
+}
+
+func (ToolCallStartMsg) isUIEvent() {}
+
+type ToolResultMsg struct {
+	Name    string
+	CallID  string
+	Content string
+	IsError bool
+}
+
+func (ToolResultMsg) isUIEvent() {}
+
+type RunFinishedMsg struct{}
+
+func (RunFinishedMsg) isUIEvent() {}
+
+type RunErrorMsg struct {
+	Error error
+}
+
+func (RunErrorMsg) isUIEvent() {}
+
+type AbortedMsg struct {
+	Reason string
+}
+
+func (AbortedMsg) isUIEvent() {}
+
+// agentRunner supports mocking the agent in unit tests.
+type agentRunner interface {
+	Run(ctx context.Context, branchID string, userInput string, maxTurnSteps int) error
+}
+
+// App encapsulates the application boundary and wireup of the agent loop.
+type App struct {
+	mu           sync.Mutex
+	sessMgr      *session.Manager
+	store        *session.Store
+	workingDir   string
+	activeModel  provider.Model
+	cancelFunc   context.CancelFunc
+	newAgentFunc func(prov any, reg any, store agent.SessionStore, prompt agent.SystemPromptSource, sink agent.EventSink) agentRunner
+}
+
+// NewApp creates a new App boundary instance.
+func NewApp(sessMgr *session.Manager, workingDir string) *App {
+	return &App{
+		sessMgr:     sessMgr,
+		workingDir:  workingDir,
+		activeModel: provider.DefaultModel(),
+	}
+}
+
+// ActiveModel returns the currently selected Codex Responses model.
+func (a *App) ActiveModel() provider.Model {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.activeModel
+}
+
+// SetActiveModel updates the active Codex Responses model for future turns.
+func (a *App) SetActiveModel(m provider.Model) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.activeModel = m
+}
+
+// Cancel terminates any in-flight agent run turn context.
+func (a *App) Cancel() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.cancelFunc != nil {
+		a.cancelFunc()
+		a.cancelFunc = nil
+	}
+}
+
+// StartTurn builds and initiates a multi-turn agent run in a goroutine, returning an event channel.
+func (a *App) StartTurn(ctx context.Context, userInput string) (<-chan UIEvent, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.store == nil {
+		return nil, errors.New("no active session open")
+	}
+
+	// Make sure we cancel any previous active run context first
+	if a.cancelFunc != nil {
+		a.cancelFunc()
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	a.cancelFunc = cancel
+
+	ch := make(chan UIEvent, 256)
+	sink := &channelEventSink{
+		ctx: runCtx,
+		ch:  ch,
+	}
+
+	// 1. Authenticate and build provider client
+	creds, err := auth.EnsureValid(runCtx)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+
+	client := provider.NewCodexClient(creds, nil)
+
+	// 2. Build tool registry with real OS components
+	fs := tools.RealFileSystem{}
+	runner := tools.NewRealProcessRunner()
+	pm := tools.NewPathMutex()
+	readTool := tools.NewReadTool(fs, a.workingDir)
+	writeTool := tools.NewWriteTool(fs, a.workingDir, pm)
+	editTool := tools.NewEditTool(fs, a.workingDir, pm)
+	bashTool := tools.NewBashTool(fs, runner, a.workingDir)
+	registry := tools.NewRegistry(readTool, writeTool, editTool, bashTool)
+
+	promptSource := agent.NewDefaultSystemPromptSource()
+	var agRunner agentRunner
+	if a.newAgentFunc != nil {
+		agRunner = a.newAgentFunc(client, registry, a.store, promptSource, sink)
+	} else {
+		realAgent := agent.NewAgent(client, registry, a.store, promptSource, sink, nil, nil)
+		realAgent.Model = a.activeModel
+		agRunner = realAgent
+	}
+
+	activeBranch := a.store.ActiveBranchID()
+	if activeBranch == "" {
+		activeBranch = "main"
+	}
+
+	go func() {
+		defer func() {
+			close(ch)
+			a.mu.Lock()
+			a.cancelFunc = nil
+			a.mu.Unlock()
+		}()
+
+		err := agRunner.Run(runCtx, activeBranch, userInput, 25)
+		if err != nil {
+			var appEv UIEvent
+			if errors.Is(err, context.Canceled) {
+				appEv = AbortedMsg{Reason: err.Error()}
+			} else {
+				appEv = RunErrorMsg{Error: err}
+			}
+			select {
+			case ch <- appEv:
+			case <-runCtx.Done():
+			}
+			return
+		}
+
+		select {
+		case ch <- RunFinishedMsg{}:
+		case <-runCtx.Done():
+		}
+	}()
+
+	return ch, nil
+}
+
+// channelEventSink bridges agent loop internal events to the public UIEvent channel.
+type channelEventSink struct {
+	ctx context.Context
+	ch  chan<- UIEvent
+}
+
+func (s *channelEventSink) Emit(ev agent.AgentEvent) {
+	var appEv UIEvent
+	switch ev.Type {
+	case "text_delta":
+		if delta, ok := ev.Payload.(string); ok {
+			appEv = TextDeltaMsg{Delta: delta}
+		}
+	case "thinking_delta":
+		if delta, ok := ev.Payload.(string); ok {
+			appEv = ThinkingDeltaMsg{Delta: delta}
+		}
+	case "tool_call_start":
+		if tc, ok := ev.Payload.(*provider.ToolCall); ok {
+			appEv = ToolCallStartMsg{Name: tc.Name, ID: tc.ID}
+		}
+	case "tool_result":
+		if tr, ok := ev.Payload.(agent.AgentToolResult); ok {
+			appEv = ToolResultMsg{
+				Name:    tr.Name,
+				CallID:  tr.CallID,
+				Content: tr.Content,
+				IsError: tr.IsError,
+			}
+		}
+	case "error":
+		if msg, ok := ev.Payload.(string); ok {
+			appEv = RunErrorMsg{Error: errors.New(msg)}
+		}
+	case "aborted":
+		if msg, ok := ev.Payload.(string); ok {
+			appEv = AbortedMsg{Reason: msg}
+		}
+	}
+
+	if appEv != nil {
+		select {
+		case s.ch <- appEv:
+		case <-s.ctx.Done():
+		}
+	}
+}
+
+// ListSessions lists all known sessions from the manager.
+func (a *App) ListSessions() ([]session.IndexSession, error) {
+	return a.sessMgr.List()
+}
+
+// NewSession creates and registers a new session directory in the current workspace.
+func (a *App) NewSession(name string) (string, error) {
+	return a.sessMgr.Create(a.workingDir, name)
+}
+
+// ResumeSession loads and opens the store for an existing session by ID.
+func (a *App) ResumeSession(sessionID string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	store, err := a.sessMgr.Open(sessionID)
+	if err != nil {
+		return err
+	}
+	a.store = store
+	return nil
+}
+
+// History returns the conversation messages for the current active branch.
+func (a *App) History() ([]agent.Message, error) {
+	a.mu.Lock()
+	store := a.store
+	a.mu.Unlock()
+
+	if store == nil {
+		return nil, errors.New("no active session")
+	}
+	return store.LoadBranchContext(store.ActiveBranchID())
+}
+
+// Branches returns the mapping of branch info and the active branch ID.
+func (a *App) Branches() (map[string]session.BranchInfo, string, error) {
+	a.mu.Lock()
+	store := a.store
+	a.mu.Unlock()
+
+	if store == nil {
+		return nil, "", errors.New("no active session")
+	}
+	branches, activeBranchID := store.Branches()
+	return branches, activeBranchID, nil
+}
+
+// Fork creates a new branch name starting from the specified node ID, and switches to it.
+func (a *App) Fork(nodeID string, newBranchName string) error {
+	a.mu.Lock()
+	store := a.store
+	a.mu.Unlock()
+
+	if store == nil {
+		return errors.New("no active session")
+	}
+	return store.BranchAt(nodeID, newBranchName)
+}
+
+// SwitchBranch switches the current active branch.
+func (a *App) SwitchBranch(branchName string) error {
+	a.mu.Lock()
+	store := a.store
+	a.mu.Unlock()
+
+	if store == nil {
+		return errors.New("no active session")
+	}
+	return store.SwitchBranch(branchName)
+}
