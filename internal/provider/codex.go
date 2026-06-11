@@ -36,37 +36,98 @@ func NewCodexClient(creds *auth.Credentials, httpClient *http.Client) *CodexClie
 	}
 }
 
-type requestBodyContent struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
-}
-
-type requestBodyInput struct {
-	Role    string               `json:"role"`
-	Content []requestBodyContent `json:"content"`
-}
-
 type requestBodyText struct {
 	Verbosity string `json:"verbosity"`
 }
 
 type requestBody struct {
-	Model             string             `json:"model"`
-	Store             bool               `json:"store"`
-	Stream            bool               `json:"stream"`
-	Instructions      string             `json:"instructions"`
-	Input             []requestBodyInput `json:"input"`
-	Text              requestBodyText    `json:"text"`
-	Include           []string           `json:"include"`
-	ToolChoice        string             `json:"tool_choice"`
-	ParallelToolCalls bool               `json:"parallel_tool_calls"`
+	Model             string          `json:"model"`
+	Store             bool            `json:"store"`
+	Stream            bool            `json:"stream"`
+	Instructions      string          `json:"instructions"`
+	Input             []any           `json:"input"`
+	Text              requestBodyText `json:"text"`
+	Include           []string        `json:"include"`
+	ToolChoice        string          `json:"tool_choice"`
+	ParallelToolCalls bool            `json:"parallel_tool_calls"`
+	Tools             []any           `json:"tools,omitempty"`
 }
 
 // BuildRequest constructs the HTTP request for the Codex Responses API.
 func (c *CodexClient) BuildRequest(ctx context.Context, req *Request) (*http.Request, error) {
-	var userMsg string
-	if len(req.Messages) > 0 {
-		userMsg = req.Messages[len(req.Messages)-1].Content
+	var inputItems []any
+	if len(req.Transcript) > 0 {
+		for _, msg := range req.Transcript {
+			switch msg.Role {
+			case "user":
+				inputItems = append(inputItems, map[string]any{
+					"role": "user",
+					"content": []map[string]any{
+						{
+							"type": "input_text",
+							"text": msg.Content,
+						},
+					},
+				})
+			case "assistant":
+				if msg.Content != "" {
+					inputItems = append(inputItems, map[string]any{
+						"role": "assistant",
+						"content": []map[string]any{
+							{
+								"type": "output_text",
+								"text": msg.Content,
+							},
+						},
+					})
+				}
+				for _, tc := range msg.ToolCalls {
+					inputItems = append(inputItems, map[string]any{
+						"type":      "function_call",
+						"id":        tc.ID,
+						"call_id":   tc.ID,
+						"name":      tc.Name,
+						"arguments": tc.Arguments,
+					})
+				}
+			case "toolResult":
+				for _, res := range msg.Results {
+					inputItems = append(inputItems, map[string]any{
+						"type":    "function_call_output",
+						"call_id": res.CallID,
+						"output":  res.Content,
+					})
+				}
+			}
+		}
+	} else {
+		var userMsg string
+		if len(req.Messages) > 0 {
+			userMsg = req.Messages[len(req.Messages)-1].Content
+		}
+		inputItems = append(inputItems, map[string]any{
+			"role": "user",
+			"content": []map[string]any{
+				{
+					"type": "input_text",
+					"text": userMsg,
+				},
+			},
+		})
+	}
+
+	var tools []any
+	if len(req.Tools) > 0 {
+		for _, t := range req.Tools {
+			tools = append(tools, map[string]any{
+				"type": "function",
+				"function": map[string]any{
+					"name":        t.Name,
+					"description": t.Description,
+					"parameters":  t.InputSchema,
+				},
+			})
+		}
 	}
 
 	systemPrompt := req.SystemPrompt
@@ -79,23 +140,14 @@ func (c *CodexClient) BuildRequest(ctx context.Context, req *Request) (*http.Req
 		Store:        false,
 		Stream:       true,
 		Instructions: systemPrompt,
-		Input: []requestBodyInput{
-			{
-				Role: "user",
-				Content: []requestBodyContent{
-					{
-						Type: "input_text",
-						Text: userMsg,
-					},
-				},
-			},
-		},
+		Input:        inputItems,
 		Text: requestBodyText{
 			Verbosity: "low",
 		},
 		Include:           []string{"reasoning.encrypted_content"},
 		ToolChoice:        "auto",
 		ParallelToolCalls: true,
+		Tools:             tools,
 	}
 
 	bodyBytes, err := json.Marshal(body)
@@ -154,7 +206,6 @@ func (c *CodexClient) Stream(ctx context.Context, req *Request) (*Stream, error)
 			return nil, errors.New("You have hit your ChatGPT usage limit. Please try again later.")
 		}
 
-		// Redact any tokens in error string
 		redacted := redactTokens(errStr)
 		if redacted == "" {
 			redacted = fmt.Sprintf("HTTP %d", resp.StatusCode)

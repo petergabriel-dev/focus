@@ -76,31 +76,102 @@ func TestBuildRequest(t *testing.T) {
 		t.Errorf("Expected instructions to be %q, got %q", "Test System Prompt", parsedBody.Instructions)
 	}
 
-	// Assert no system message in input
-	for _, item := range parsedBody.Input {
-		if item.Role == "system" || item.Role == "developer" {
-			t.Errorf("Found disallowed system message in input: %v", item)
-		}
-	}
-
 	if len(parsedBody.Input) != 1 {
 		t.Errorf("Expected exactly 1 input item, got %d", len(parsedBody.Input))
 	} else {
-		inputItem := parsedBody.Input[0]
-		if inputItem.Role != "user" {
-			t.Errorf("Expected input item role to be 'user', got %q", inputItem.Role)
+		inputItem, ok := parsedBody.Input[0].(map[string]any)
+		if !ok {
+			t.Fatalf("Expected input item to be map[string]any, got %T", parsedBody.Input[0])
 		}
-		if len(inputItem.Content) != 1 {
-			t.Errorf("Expected exactly 1 content in input item, got %d", len(inputItem.Content))
-		} else {
-			contentItem := inputItem.Content[0]
-			if contentItem.Type != "input_text" {
-				t.Errorf("Expected content type to be 'input_text', got %q", contentItem.Type)
-			}
-			if contentItem.Text != "Test User Prompt" {
-				t.Errorf("Expected content text to be 'Test User Prompt', got %q", contentItem.Text)
-			}
+		if inputItem["role"] != "user" {
+			t.Errorf("Expected input item role to be 'user', got %q", inputItem["role"])
 		}
+		content, ok := inputItem["content"].([]any)
+		if !ok || len(content) != 1 {
+			t.Fatalf("Expected exactly 1 content in input item, got %+v", inputItem["content"])
+		}
+		contentItem, ok := content[0].(map[string]any)
+		if !ok {
+			t.Fatalf("Expected content item to be map, got %T", content[0])
+		}
+		if contentItem["type"] != "input_text" {
+			t.Errorf("Expected content type to be 'input_text', got %q", contentItem["type"])
+		}
+		if contentItem["text"] != "Test User Prompt" {
+			t.Errorf("Expected content text to be 'Test User Prompt', got %q", contentItem["text"])
+		}
+	}
+}
+
+func TestBuildRequestWithTranscriptAndTools(t *testing.T) {
+	creds := &auth.Credentials{
+		Access:    "test-access-token",
+		Refresh:   "test-refresh-token",
+		Expires:   9999999999,
+		AccountID: "test-account-id",
+	}
+
+	client := NewCodexClient(creds, http.DefaultClient)
+
+	req := &Request{
+		Model:        ModelGPT54,
+		SystemPrompt: "Test System Prompt",
+		Transcript: []TranscriptMessage{
+			{
+				Role:    "user",
+				Content: "Hello",
+			},
+			{
+				Role:    "assistant",
+				Content: "Hi there!",
+				ToolCalls: []ToolCall{
+					{ID: "call_1", Name: "read", Arguments: `{"path":"a.txt"}`},
+				},
+			},
+			{
+				Role: "toolResult",
+				Results: []ToolResult{
+					{CallID: "call_1", Name: "read", Content: "file contents"},
+				},
+			},
+		},
+		Tools: []ToolSchema{
+			{
+				Name:        "read",
+				Description: "Read file",
+				InputSchema: map[string]any{"type": "object"},
+			},
+		},
+	}
+
+	httpReq, err := client.BuildRequest(context.Background(), req)
+	if err != nil {
+		t.Fatalf("BuildRequest failed: %v", err)
+	}
+
+	bodyBytes, err := io.ReadAll(httpReq.Body)
+	if err != nil {
+		t.Fatalf("Failed to read body: %v", err)
+	}
+
+	var parsedBody requestBody
+	if err := json.Unmarshal(bodyBytes, &parsedBody); err != nil {
+		t.Fatalf("Failed to unmarshal body: %v", err)
+	}
+
+	// Verify input items count
+	// expected:
+	// 1. user message ("Hello")
+	// 2. assistant message ("Hi there!")
+	// 3. function_call ("call_1")
+	// 4. function_call_output ("call_1")
+	if len(parsedBody.Input) != 4 {
+		t.Errorf("expected 4 input items, got %d", len(parsedBody.Input))
+	}
+
+	// Verify tools count
+	if len(parsedBody.Tools) != 1 {
+		t.Errorf("expected 1 tool, got %d", len(parsedBody.Tools))
 	}
 }
 

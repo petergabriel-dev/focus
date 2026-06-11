@@ -19,22 +19,49 @@ func DefaultModel() Model {
 	return ModelGPT54
 }
 
-// Request represents a minimal model generation request for M2.
+// ToolSchema represents a function schema for a tool.
+type ToolSchema struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+// ToolCall represents a tool call requested by the model.
+type ToolCall struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// ToolResult represents a tool execution result to feed back to the provider.
+type ToolResult struct {
+	CallID   string         `json:"callId"`
+	Name     string         `json:"name"`
+	Content  string         `json:"content"`
+	IsError  bool           `json:"isError"`
+	Metadata map[string]any `json:"metadata,omitempty"`
+}
+
+// TranscriptMessage represents a normalized message in the conversation history.
+type TranscriptMessage struct {
+	Role      string       // "user", "assistant", "toolResult"
+	Content   string       // Text content (for user/assistant)
+	ToolCalls []ToolCall   // Tool calls made by assistant (if any)
+	Results   []ToolResult // Tool results (if Role == "toolResult")
+}
+
+// Request represents a model generation request.
 type Request struct {
 	Model        Model
 	SystemPrompt string
-	Messages     []UserMessage
+	Messages     []UserMessage       // Backward compatibility / fallback
+	Transcript   []TranscriptMessage // Multi-turn transcript input
+	Tools        []ToolSchema        // Available tools
 }
 
-// UserMessage represents a text message from the user.
+// UserMessage represents a text message from the user (for backward compatibility).
 type UserMessage struct {
 	Content string
-}
-
-// TextContent represents a text item in a user message.
-type TextContent struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
 }
 
 // StopReason represents the reason generation stopped.
@@ -60,6 +87,7 @@ type Usage struct {
 // AssistantMessage represents a generated response from the assistant.
 type AssistantMessage struct {
 	Content    string
+	ToolCalls  []ToolCall
 	StopReason StopReason
 	ResponseID string
 	Usage      Usage
@@ -69,18 +97,22 @@ type AssistantMessage struct {
 type EventType string
 
 const (
-	EventStart     EventType = "Start"
-	EventTextStart EventType = "TextStart"
-	EventTextDelta EventType = "TextDelta"
-	EventTextEnd   EventType = "TextEnd"
-	EventDone      EventType = "Done"
-	EventError     EventType = "Error"
+	EventStart         EventType = "Start"
+	EventTextStart     EventType = "TextStart"
+	EventTextDelta     EventType = "TextDelta"
+	EventTextEnd       EventType = "TextEnd"
+	EventToolCallStart EventType = "ToolCallStart"
+	EventToolCallDelta EventType = "ToolCallDelta"
+	EventToolCallEnd   EventType = "ToolCallEnd"
+	EventDone          EventType = "Done"
+	EventError         EventType = "Error"
 )
 
 // Event represents a parsed event streamed from the provider client.
 type Event struct {
-	Type    EventType
-	Delta   string
-	Message *AssistantMessage
-	Error   error
+	Type     EventType
+	Delta    string
+	Message  *AssistantMessage
+	ToolCall *ToolCall
+	Error    error
 }

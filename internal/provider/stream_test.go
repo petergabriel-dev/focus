@@ -92,6 +92,81 @@ data: {"type": "response.completed", "response": {"id": "resp_123", "status": "c
 	}
 }
 
+func TestStreamWithToolCall(t *testing.T) {
+	fixture := `data: {"type": "response.created", "response": {"id": "resp_123"}}
+
+data: {"type": "response.output_item.added", "item": {"id": "call_abc", "type": "function_call", "name": "read"}}
+
+data: {"type": "response.function_call_arguments.delta", "call_id": "call_abc", "delta": "{\"pa"}
+
+data: {"type": "response.function_call_arguments.delta", "call_id": "call_abc", "delta": "th\":\"a.txt\"}"}
+
+data: {"type": "response.output_item.done", "item": {"id": "call_abc", "type": "function_call", "arguments": "{\"path\":\"a.txt\"}"}}
+
+data: {"type": "response.completed", "response": {"id": "resp_123", "status": "completed"}}
+`
+
+	body := io.NopCloser(strings.NewReader(fixture))
+	stream := NewStream(context.Background(), body)
+
+	var events []Event
+	for ev := range stream.Events {
+		events = append(events, ev)
+	}
+
+	// Expected events:
+	// 1. ToolCallStart (from response.output_item.added)
+	// 2. ToolCallDelta ("{\"pa")
+	// 3. ToolCallDelta ("th\":\"a.txt\"}")
+	// 4. ToolCallEnd (from response.output_item.done)
+	// 5. Done (from response.completed)
+	if len(events) != 5 {
+		t.Fatalf("Expected 5 events, got %d", len(events))
+	}
+
+	if events[0].Type != EventToolCallStart {
+		t.Errorf("Expected event 0 to be ToolCallStart, got %v", events[0].Type)
+	}
+	if events[0].ToolCall == nil || events[0].ToolCall.Name != "read" || events[0].ToolCall.ID != "call_abc" {
+		t.Errorf("unexpected tool call start details: %+v", events[0].ToolCall)
+	}
+
+	if events[1].Type != EventToolCallDelta || events[1].Delta != "{\"pa" {
+		t.Errorf("Expected event 1 to be ToolCallDelta '{\\\"pa', got %v %q", events[1].Type, events[1].Delta)
+	}
+
+	if events[2].Type != EventToolCallDelta || events[2].Delta != "th\":\"a.txt\"}" {
+		t.Errorf("Expected event 2 to be ToolCallDelta, got %v %q", events[2].Type, events[2].Delta)
+	}
+
+	if events[3].Type != EventToolCallEnd {
+		t.Errorf("Expected event 3 to be ToolCallEnd, got %v", events[3].Type)
+	}
+	if events[3].ToolCall == nil || events[3].ToolCall.Arguments != `{"path":"a.txt"}` {
+		t.Errorf("expected arguments, got %v", events[3].ToolCall)
+	}
+
+	if events[4].Type != EventDone {
+		t.Errorf("Expected event 4 to be Done, got %v", events[4].Type)
+	}
+
+	// Verify stop reason is StopReasonToolUse
+	msg, err := stream.Result()
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if msg.StopReason != StopReasonToolUse {
+		t.Errorf("expected stop reason ToolUse, got %q", msg.StopReason)
+	}
+	if len(msg.ToolCalls) != 1 {
+		t.Errorf("expected 1 tool call, got %d", len(msg.ToolCalls))
+	} else {
+		if msg.ToolCalls[0].ID != "call_abc" || msg.ToolCalls[0].Name != "read" || msg.ToolCalls[0].Arguments != `{"path":"a.txt"}` {
+			t.Errorf("unexpected tool call details: %+v", msg.ToolCalls[0])
+		}
+	}
+}
+
 func TestStreamError(t *testing.T) {
 	fixture := `data: {"type": "error", "message": "You have hit your ChatGPT usage limit", "code": "usage_limit_reached"}
 `
