@@ -275,6 +275,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 
+		case tea.KeyShiftTab, tea.KeyCtrlT:
+			m.thinkingCollapsed = !m.thinkingCollapsed
+			m.updateViewportContent()
+			return m, nil
+
 		case tea.KeyCtrlO:
 			if len(m.transcript) > 0 {
 				for i := len(m.transcript) - 1; i >= 0; i-- {
@@ -466,7 +471,7 @@ func (m Model) View() string {
 	sb.WriteString("\n")
 
 	// 5. Footer
-	footerText := "Enter: Send | Shift+Enter: Newline | Esc: Abort | Ctrl+O: Toggle Tool | Ctrl+C: Quit"
+	footerText := "Enter: Send | Shift+Enter: Newline | Esc: Abort | Shift+Tab: Toggle Thinking | Ctrl+O: Toggle Tool | Ctrl+C: Quit"
 	sb.WriteString(styleFooter.Render(footerText))
 
 	return sb.String()

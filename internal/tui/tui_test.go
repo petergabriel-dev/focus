@@ -237,3 +237,45 @@ func TestTUI_ToolCallAndCtrlOToggle(t *testing.T) {
 	}
 }
 
+func TestTUI_ThinkingDeltaAndToggle(t *testing.T) {
+	a, tempDir := setupTUIApp(t)
+	defer os.RemoveAll(tempDir)
+
+	m := NewModel(a)
+
+	newModel, _ := m.Update(app.ThinkingDeltaMsg{Delta: "reasoning step 1"})
+	updatedModel := newModel.(Model)
+
+	if updatedModel.status != "thinking" {
+		t.Errorf("expected status 'thinking' after thinking delta, got %s", updatedModel.status)
+	}
+
+	if len(updatedModel.transcript) != 1 {
+		t.Fatalf("expected assistant transcript item, got %d", len(updatedModel.transcript))
+	}
+
+	asstItem := updatedModel.transcript[0]
+	if asstItem.thinking != "reasoning step 1" {
+		t.Errorf("expected thinking 'reasoning step 1', got %q", asstItem.thinking)
+	}
+
+	if updatedModel.thinkingCollapsed {
+		t.Error("expected thinking to be expanded by default")
+	}
+
+	newModel, _ = updatedModel.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	updatedModel = newModel.(Model)
+
+	if !updatedModel.thinkingCollapsed {
+		t.Error("expected thinking to be collapsed after Shift+Tab")
+	}
+
+	newModel, _ = updatedModel.Update(tea.KeyMsg{Type: tea.KeyCtrlT})
+	updatedModel = newModel.(Model)
+
+	if updatedModel.thinkingCollapsed {
+		t.Error("expected thinking to be expanded after Ctrl+T")
+	}
+}
+
+
