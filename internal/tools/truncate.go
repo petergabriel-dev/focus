@@ -9,6 +9,9 @@ const (
 
 // getLineStarts returns the byte offset of the start of each line in s.
 func getLineStarts(s string) []int {
+	if s == "" {
+		return nil
+	}
 	var starts []int
 	starts = append(starts, 0)
 	for i := 0; i < len(s); i++ {
