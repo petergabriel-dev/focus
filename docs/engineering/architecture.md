@@ -14,6 +14,8 @@ The confirmed Go module path is:
 - `internal/tools`: Implements model-callable tools (`read`, `write`, `edit`, `bash`) under a unified `Registry`. Encapsulates I/O using the `FileSystem` interface and command execution using the `ProcessRunner` interface. Ensures thread-safety on mutations to the same resolved path using `PathMutex`.
 - `internal/agent`: Orchestrates the headless, multi-turn agent loop. Defines the `SessionStore` interface and `Message` transcript structures.
 - `internal/session`: Implements persistent branching session trees (`Store`) and session index/metadata management (`Manager`) satisfying `agent.SessionStore`. Implements durability with `O_APPEND+fsync` for nodes and atomic renames for metadata (`0600` permissions), session indexing, recovery, and session forking.
+- `internal/app`: UI-agnostic application adapter. Wraps the agent loop and coordinates streaming events (`TextDeltaMsg`, `ThinkingDeltaMsg`, `StatusMsg`, etc.) over a thread-safe, buffered channel to the UI. Manages runtime settings like model selection and session lifecycle.
+- `internal/tui`: Interactive surface built on the Bubble Tea framework (`tea.Model`). Consumes the event stream from `internal/app`, displaying real-time agent output, collateral thinking blocks (collapsible), tool calls, and branch/session metadata. It supports slash commands, interactive selector overlays (for session creation/resume, branch switching), and model selection controls.
 
 ## On-Disk Layout
 Session data is persisted under the config directory:
@@ -31,6 +33,8 @@ Output is bounded (default 2,000 lines / 50 KiB), with read tool performing head
 Expected errors (validation, missing files, non-zero exits) are returned to the agent loop as error results (`ToolResult{IsError: true}`).
 
 ## Data Flow
+
+### Headless Agent Execution
 When running the `focus agent <prompt>` subcommand:
 1. `cmd/focus` invokes `auth.EnsureValid` to retrieve valid credentials.
 2. `cmd/focus` instantiates `tools.Registry` with real `FileSystem` and `ProcessRunner` dependencies, resolves or creates the session using `session.Manager`, and opens the session's `Store`.
@@ -41,6 +45,17 @@ When running the `focus agent <prompt>` subcommand:
 7. If the assistant stops with a `toolUse` reason, the agent loop dispatches tool calls in parallel (goroutines), serializing mutations targeting the same resolved path.
 8. The tool results are appended to the branch context in the exact order the tool calls were listed in the assistant message, maintaining determinism.
 9. The agent loop restarts the turn by sending the updated transcript (containing the tool results) back to the provider, repeating until a terminal stop state is reached or the step limit (max 25) is hit.
+
+### Interactive TUI Execution
+When running the interactive TUI (via bare `focus` or `focus tui`):
+1. `cmd/focus` invokes `auth.EnsureValid` to gate access.
+2. `cmd/focus` initializes `app.App` and the `tui.Model` using the `tea.NewProgram`.
+3. The TUI program starts, showing the input box or a restore overlay if there are existing sessions.
+4. The user submits a prompt, which starts a background goroutine via `app.App.StartTurn`.
+5. `app.App` runs the agent loop, intercepting raw agent events and formatting/streaming them to a 256-buffered channel as typed messages.
+6. The TUI's update loop listens for channel messages, modifying its local state (e.g. accumulating text or thinking blocks, recording tool rows) and triggering re-renders.
+7. Keyboard shortcuts allow toggling expanded tool info (`Ctrl+O`), collapsing/expanding thinking blocks (`Shift+Tab` / `Ctrl+T`), popping up the model selector (`Ctrl+L`), and cycling models (`Ctrl+P`).
+8. Interactive overlays display lists of sessions or branches for switching/forking, intercepting keyboard focus.
 
 ## Credential File Path
 OAuth credentials and token metadata are persisted in JSON format at:

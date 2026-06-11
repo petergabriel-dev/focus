@@ -44,6 +44,32 @@ This document records the developer setup and common commands.
   GOTOOLCHAIN=local go run ./cmd/focus session list
   ```
 
+### Interactive TUI
+- **Start Bare TUI**: Run the TUI with session selector or auto-new session:
+  ```bash
+  GOTOOLCHAIN=local go run ./cmd/focus
+  ```
+- **Start Explicit TUI**: Run the TUI explicitly:
+  ```bash
+  GOTOOLCHAIN=local go run ./cmd/focus tui
+  ```
+
+#### Keyboard Controls & Navigation
+- `Enter`: Submit prompt.
+- `Ctrl+C` or `/quit`: Exits the TUI.
+- `Ctrl+O`: Toggle full/compact tool outputs (expanded view of arguments/results).
+- `Ctrl+T` or `Shift+Tab`: Toggle reasoning/thinking collapsible block expansion.
+- `Ctrl+L`: Open the interactive model selector overlay.
+- `Ctrl+P`: Cycle the active provider model directly.
+
+#### TUI Slash Commands
+Enter these commands in the prompt input field:
+- `/new`: Reset active session and start a new workspace.
+- `/resume`: Open the interactive session selector overlay.
+- `/tree`: Print the session tree and branch mappings (in non-interactive/raw view or interactive branch selection).
+- `/fork <branch>`: Fork a new branch from the active branch/node.
+- `/quit`: Exit the TUI session.
+
 
 ## Common Development Commands
 

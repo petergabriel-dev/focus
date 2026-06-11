@@ -37,3 +37,18 @@ This document logs pitfalls, toolchain quirks, and external system risks for dev
 - **Cause**: The Codex Responses API distinguishes between the item ID (prefixed with `fc_`) and the call ID (prefixed with `call_`). Streaming deltas in `response.function_call_arguments.delta` reference `item_id` (the `fc_` ID), not `call_id`. Furthermore, the next request's assistant message expects `"id"` to be the `fc_` ID and `"call_id"` to be the `call_` ID.
 - **Remedy**: Track both IDs during stream parsing and map them to the same tool call index. Populate both `ID` (`fc_`) and `CallID` (`call_`) fields in the transcript messages.
 
+## Codex reasoning.summary Parameter
+- **Symptom**: Codex response stream fails to return reasoning/thinking tokens, or the API returns a 400 Bad Request error.
+- **Cause**: Codex requires reasoning configuration to request summaries (e.g., `summary: "auto"`) in order to stream reasoning block events.
+- **Remedy**: Ensure the request payload specifies `reasoning: { summary: "auto" }` for models that support reasoning/thinking.
+
+## Bubble Tea TUI Output / Printing
+- **Symptom**: User commands that output formatting get garbled or input keys are eaten, or standard print statements crash or cause visual corruption.
+- **Cause**: Bubble Tea captures the terminal screen and redirects standard output to its alternative buffer. Standard prints (`fmt.Println`, `log.Println`) bypass the bubble tea render queue and corrupt the interface state.
+- **Remedy**: Always stream status events and output updates strictly through Bubble Tea `tea.Msg` events, never print directly to standard output or error while the program is running.
+
+## Bubble Tea Event Channel Subscriptions and Leaks
+- **Symptom**: Goroutine leaks and CPU usage spikes after launching multiple sessions or terms.
+- **Cause**: Bubble Tea models receive async events via a background goroutine publishing to a channel. If the model exits or the channel reader is not terminated properly, background publisher goroutines leak.
+- **Remedy**: Wrap the stream reading in a context-aware cancel loop, ensure the channel is properly drained and context cancelled on termination (as implemented in `app.App`).
+

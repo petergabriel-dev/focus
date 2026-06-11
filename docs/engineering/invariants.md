@@ -24,3 +24,13 @@ This document defines absolute guarantees and invariants maintained across the `
 - **Node ID Uniqueness**: Node IDs must be unique within a single session tree. Since node IDs are preserved during session forks, IDs are only session-unique (the session manager index is keyed by `(sessionId, nodeId)`).
 - **Append Ordering**: Nodes must be appended using a strict crash-ordering invariant: (1) write and `fsync` the node line in `nodes.jsonl`, (2) atomically replace `branches.json` to advance the head, (3) mirror the new active head/branch to `session.json` and `index.json`. A crash at any point results in at worst an orphan node, never a dangling head.
 - **Context Construction**: Conversation context is reconstructed by walking `ParentID` links from the active leaf node back to the root node, then reversing the sequence into chronological order. Sibling branches and abandoned alternatives remain in `nodes.jsonl` but are excluded unless selected by traversal. The physical line order in `nodes.jsonl` must never be relied on for transcript order.
+
+## Collateral Thinking (Reasoning)
+- **Transcript Exclusion**: Collateral thinking blocks (`PartThinking` message parts) are parsed and displayed for human consumption but MUST be excluded from the provider transcript context (`toProviderTranscript`). The reasoning deltas must never be fed back to Codex as assistant transcript content.
+
+## TUI Rendering & Limits
+- **Tool Rendering Limits**: For visual performance and bounded rendering, tool argument and result outputs in the display-only tool rows must be truncated to 1000 characters. However, the complete arguments and results must be preserved in the persistent session log (`nodes.jsonl`) and the provider transcript context.
+- **Terminal Isolation**: Standard output and error printing must be redirected or suppressed during Bubble Tea TUI execution to prevent screen corruption. All agent status updates must be routed strictly through the TUI's event stream channel.
+
+## Interactive TUI Auth Gate
+- **Blocking Authentication Check**: The bare `focus` and `focus tui` commands must perform a blocking check for credentials via `auth.EnsureValid` before initializing the Bubble Tea program to prevent starting interactive loops with invalid credentials.
