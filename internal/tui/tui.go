@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textarea"
@@ -12,6 +13,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/petergabriel-dev/focus/internal/agent"
 	"github.com/petergabriel-dev/focus/internal/app"
+	"github.com/petergabriel-dev/focus/internal/provider"
 )
 
 // Msg wrapper for when the channel is closed.
@@ -264,6 +266,95 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
+		if m.activeOverlay != overlayNone {
+			switch msg.Type {
+			case tea.KeyEsc:
+				m.activeOverlay = overlayNone
+				return m, nil
+
+			case tea.KeyUp, tea.KeyLeft:
+				if m.overlayCursor > 0 {
+					m.overlayCursor--
+				}
+				return m, nil
+
+			case tea.KeyDown, tea.KeyRight:
+				if m.overlayCursor < len(m.overlayItems)-1 {
+					m.overlayCursor++
+				}
+				return m, nil
+
+			case tea.KeyEnter:
+				if len(m.overlayItems) == 0 {
+					m.activeOverlay = overlayNone
+					return m, nil
+				}
+				switch m.activeOverlay {
+				case overlayModelSelector:
+					selectedModel := strings.TrimSpace(m.overlayItems[m.overlayCursor])
+					var foundModel provider.Model
+					switch selectedModel {
+					case "gpt-5.3-codex-spark":
+						foundModel = provider.ModelGPT53CodexSpark
+					case "gpt-5.4":
+						foundModel = provider.ModelGPT54
+					case "gpt-5.4-mini":
+						foundModel = provider.ModelGPT54Mini
+					case "gpt-5.5":
+						foundModel = provider.ModelGPT55
+					}
+					m.app.SetActiveModel(foundModel)
+					m.activeOverlay = overlayNone
+					return m, nil
+
+				case overlayResumePicker:
+					parts := strings.Split(m.overlayItems[m.overlayCursor], " ")
+					selectedSessID := parts[0]
+					if err := m.app.ResumeSession(selectedSessID); err != nil {
+						m.status = "error"
+						m.errorMessage = err.Error()
+					} else {
+						m.loadHistory()
+						if _, active, err := m.app.Branches(); err == nil {
+							m.activeBranch = active
+						}
+					}
+					m.activeOverlay = overlayNone
+					return m, nil
+
+				case overlayBranchTree:
+					selectedBranch := strings.TrimSpace(m.overlayItems[m.overlayCursor])
+					if strings.HasPrefix(selectedBranch, "*") {
+						selectedBranch = strings.TrimSpace(strings.TrimPrefix(selectedBranch, "*"))
+					}
+					if err := m.app.SwitchBranch(selectedBranch); err != nil {
+						m.status = "error"
+						m.errorMessage = err.Error()
+					} else {
+						m.activeBranch = selectedBranch
+						m.loadHistory()
+					}
+					m.activeOverlay = overlayNone
+					return m, nil
+				}
+			}
+
+			if msg.String() == "k" {
+				if m.overlayCursor > 0 {
+					m.overlayCursor--
+				}
+				return m, nil
+			}
+			if msg.String() == "j" {
+				if m.overlayCursor < len(m.overlayItems)-1 {
+					m.overlayCursor++
+				}
+				return m, nil
+			}
+
+			return m, nil
+		}
+
 		switch msg.Type {
 		case tea.KeyCtrlC:
 			return m, tea.Quit
@@ -299,13 +390,115 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 
 		case tea.KeyEnter:
-			// Shift+Enter to newline, Enter to submit
 			if msg.Alt || strings.Contains(msg.String(), "shift") {
 				// handled by textarea default keybindings
 			} else {
 				if m.status == "idle" || m.status == "error" {
 					prompt := strings.TrimSpace(m.textarea.Value())
 					if prompt != "" {
+						if strings.HasPrefix(prompt, "/") {
+							parts := strings.Fields(prompt)
+							cmdName := parts[0]
+							m.textarea.Reset()
+
+							switch cmdName {
+							case "/quit":
+								return m, tea.Quit
+
+							case "/new":
+								newSessID, err := m.app.NewSession("")
+								if err != nil {
+									m.status = "error"
+									m.errorMessage = fmt.Sprintf("failed to create session: %v", err)
+									return m, nil
+								}
+								if err := m.app.ResumeSession(newSessID); err != nil {
+									m.status = "error"
+									m.errorMessage = fmt.Sprintf("failed to resume session: %v", err)
+									return m, nil
+								}
+								m.activeBranch = "main"
+								m.focusedToolIdx = -1
+								m.thinkingCollapsed = false
+								m.transcript = nil
+								m.updateViewportContent()
+								return m, nil
+
+							case "/resume":
+								sessions, err := m.app.ListSessions()
+								if err != nil {
+									m.status = "error"
+									m.errorMessage = fmt.Sprintf("failed to list sessions: %v", err)
+									return m, nil
+								}
+								m.activeOverlay = overlayResumePicker
+								m.overlayCursor = 0
+								m.overlayItems = nil
+								for _, s := range sessions {
+									namePart := s.Name
+									if namePart == "" {
+										namePart = "unnamed"
+									}
+									m.overlayItems = append(m.overlayItems, fmt.Sprintf("%s (%s) - %s", s.ID, namePart, s.WorkingDir))
+								}
+								return m, nil
+
+							case "/tree":
+								branches, active, err := m.app.Branches()
+								if err != nil {
+									m.status = "error"
+									m.errorMessage = fmt.Sprintf("failed to get branches: %v", err)
+									return m, nil
+								}
+								m.activeOverlay = overlayBranchTree
+								m.overlayCursor = 0
+								m.overlayItems = nil
+								for bName := range branches {
+									marker := "  "
+									if bName == active {
+										marker = "* "
+									}
+									m.overlayItems = append(m.overlayItems, marker+bName)
+								}
+								for idx, item := range m.overlayItems {
+									if strings.HasPrefix(item, "*") {
+										m.overlayCursor = idx
+										break
+									}
+								}
+								return m, nil
+
+							case "/fork":
+								branchName := "branch-" + fmt.Sprintf("%d", time.Now().Unix()%100000)
+								if len(parts) > 1 {
+									branchName = parts[1]
+								}
+								history, err := m.app.History()
+								if err != nil {
+									m.status = "error"
+									m.errorMessage = fmt.Sprintf("failed to get history: %v", err)
+									return m, nil
+								}
+								activeNodeID := ""
+								if len(history) > 0 {
+									activeNodeID = history[len(history)-1].ID
+								}
+								if err := m.app.Fork(activeNodeID, branchName); err != nil {
+									m.status = "error"
+									m.errorMessage = fmt.Sprintf("failed to fork branch: %v", err)
+									return m, nil
+								}
+								m.activeBranch = branchName
+								m.loadHistory()
+								return m, nil
+
+							default:
+								m.status = "error"
+								m.errorMessage = fmt.Sprintf("unknown command: %s", cmdName)
+								return m, nil
+							}
+						}
+
 						m.textarea.Reset()
 						m.transcript = append(m.transcript, transcriptItem{
 							role: "user",
@@ -466,13 +659,46 @@ func (m Model) View() string {
 	sb.WriteString(styleStatusLine.Render(statusText))
 	sb.WriteString("\n\n")
 
-	// 4. Textarea / Input
-	sb.WriteString(m.textarea.View())
-	sb.WriteString("\n")
+	// 4. Textarea / Input or Overlay
+	if m.activeOverlay != overlayNone {
+		sb.WriteString(m.renderOverlay())
+		sb.WriteString("\n")
+	} else {
+		sb.WriteString(m.textarea.View())
+		sb.WriteString("\n")
+	}
 
 	// 5. Footer
 	footerText := "Enter: Send | Shift+Enter: Newline | Esc: Abort | Shift+Tab: Toggle Thinking | Ctrl+O: Toggle Tool | Ctrl+C: Quit"
 	sb.WriteString(styleFooter.Render(footerText))
 
 	return sb.String()
+}
+
+func (m Model) renderOverlay() string {
+	var sb strings.Builder
+	title := ""
+	switch m.activeOverlay {
+	case overlayModelSelector:
+		title = "Select Model"
+	case overlayResumePicker:
+		title = "Select Session to Resume"
+	case overlayBranchTree:
+		title = "Select Branch to Switch"
+	}
+
+	sb.WriteString(styleOverlayTitle.Render(title))
+	sb.WriteString("\n")
+
+	for idx, item := range m.overlayItems {
+		if idx == m.overlayCursor {
+			sb.WriteString(styleOverlaySelected.Render(fmt.Sprintf("> %s", item)))
+		} else {
+			sb.WriteString(styleOverlayItem.Render(fmt.Sprintf("  %s", item)))
+		}
+		sb.WriteString("\n")
+	}
+
+	sb.WriteString("\n[Up/Down/j/k: Navigate | Enter: Select | Esc: Close]")
+	return styleOverlayBorder.Render(sb.String())
 }

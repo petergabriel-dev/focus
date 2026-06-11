@@ -278,4 +278,123 @@ func TestTUI_ThinkingDeltaAndToggle(t *testing.T) {
 	}
 }
 
+func TestTUI_SlashCommands(t *testing.T) {
+	a, tempDir := setupTUIApp(t)
+	defer os.RemoveAll(tempDir)
+
+	m := NewModel(a)
+
+	// 1. Test /quit command
+	m.textarea.SetValue("/quit")
+	newModel, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Error("expected cmd not to be nil for /quit")
+	} else {
+		msg := cmd()
+		if _, ok := msg.(tea.QuitMsg); !ok {
+			t.Errorf("expected tea.QuitMsg, got %T", msg)
+		}
+	}
+
+	// Reset model
+	m = NewModel(a)
+
+	// Populate mock history so we can test clearing on /new and reloading on switch
+	m.transcript = []transcriptItem{{role: "user", text: "dummy"}}
+	m.updateViewportContent()
+
+	// 2. Test /new command
+	m.textarea.SetValue("/new")
+	newModel, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updatedModel := newModel.(Model)
+
+	if len(updatedModel.transcript) != 0 {
+		t.Errorf("expected transcript to be cleared on /new, got %d items", len(updatedModel.transcript))
+	}
+	if updatedModel.activeBranch != "main" {
+		t.Errorf("expected active branch to reset to 'main', got %q", updatedModel.activeBranch)
+	}
+
+	// 3. Test /resume command
+	// First let's create a second session
+	otherSessID, err := a.NewSession("other-session")
+	if err != nil {
+		t.Fatalf("failed to create other session: %v", err)
+	}
+
+	updatedModel.textarea.SetValue("/resume")
+	newModel, _ = updatedModel.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updatedModel = newModel.(Model)
+
+	if updatedModel.activeOverlay != overlayResumePicker {
+		t.Errorf("expected activeOverlay to be overlayResumePicker, got %d", updatedModel.activeOverlay)
+	}
+	if len(updatedModel.overlayItems) < 2 {
+		t.Errorf("expected at least 2 sessions in picker, got %d", len(updatedModel.overlayItems))
+	}
+
+	// Simulate selecting the second session (otherSessID)
+	// Find its index in overlayItems
+	otherIdx := -1
+	for idx, item := range updatedModel.overlayItems {
+		if strings.HasPrefix(item, otherSessID) {
+			otherIdx = idx
+			break
+		}
+	}
+	if otherIdx == -1 {
+		t.Fatalf("could not find other session %s in overlay items: %+v", otherSessID, updatedModel.overlayItems)
+	}
+
+	updatedModel.overlayCursor = otherIdx
+	newModel, _ = updatedModel.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updatedModel = newModel.(Model)
+
+	if updatedModel.activeOverlay != overlayNone {
+		t.Error("expected overlay to close after selection")
+	}
+
+	// 4. Test /fork command
+	updatedModel.textarea.SetValue("/fork my-feature")
+	newModel, _ = updatedModel.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updatedModel = newModel.(Model)
+
+	if updatedModel.activeBranch != "my-feature" {
+		t.Errorf("expected active branch to be 'my-feature' after /fork, got %q", updatedModel.activeBranch)
+	}
+
+	// 5. Test /tree command
+	updatedModel.textarea.SetValue("/tree")
+	newModel, _ = updatedModel.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updatedModel = newModel.(Model)
+
+	if updatedModel.activeOverlay != overlayBranchTree {
+		t.Errorf("expected activeOverlay to be overlayBranchTree, got %d", updatedModel.activeOverlay)
+	}
+
+	// Select main branch
+	mainIdx := -1
+	for idx, item := range updatedModel.overlayItems {
+		if strings.Contains(item, "main") {
+			mainIdx = idx
+			break
+		}
+	}
+	if mainIdx == -1 {
+		t.Fatalf("could not find main branch in tree overlay items: %+v", updatedModel.overlayItems)
+	}
+
+	updatedModel.overlayCursor = mainIdx
+	newModel, _ = updatedModel.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updatedModel = newModel.(Model)
+
+	if updatedModel.activeBranch != "main" {
+		t.Errorf("expected active branch to switch back to 'main', got %q", updatedModel.activeBranch)
+	}
+	if updatedModel.activeOverlay != overlayNone {
+		t.Error("expected overlay to close after selection")
+	}
+}
+
+
 
