@@ -56,3 +56,58 @@ func TestDirAndCredentialsPath(t *testing.T) {
 		t.Errorf("expected directory mode 0700, got %o", mode)
 	}
 }
+
+func TestSessionsDirAndSessionPath(t *testing.T) {
+	// Create a temporary directory for testing
+	tempDir, err := os.MkdirTemp("", "focus-sessions-test")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	// Override HOME and XDG_CONFIG_HOME
+	origHome := os.Getenv("HOME")
+	origXdg := os.Getenv("XDG_CONFIG_HOME")
+	defer func() {
+		os.Setenv("HOME", origHome)
+		os.Setenv("XDG_CONFIG_HOME", origXdg)
+	}()
+
+	os.Setenv("HOME", "")
+	os.Setenv("XDG_CONFIG_HOME", tempDir)
+
+	sessionsDir, err := SessionsDir()
+	if err != nil {
+		t.Fatalf("SessionsDir failed: %v", err)
+	}
+
+	expectedSessionsDir := filepath.Join(tempDir, "focus", "sessions")
+	if sessionsDir != expectedSessionsDir {
+		t.Errorf("expected sessions dir to be %q, got %q", expectedSessionsDir, sessionsDir)
+	}
+
+	info, err := os.Stat(sessionsDir)
+	if err != nil {
+		t.Fatalf("failed to stat sessions dir: %v", err)
+	}
+
+	if !info.IsDir() {
+		t.Errorf("expected sessions dir to be a directory")
+	}
+
+	mode := info.Mode().Perm()
+	if mode != 0700 {
+		t.Errorf("expected sessions dir mode 0700, got %o", mode)
+	}
+
+	// Test SessionPath
+	sessionJSONPath, err := SessionPath("sess_abc", "session.json")
+	if err != nil {
+		t.Fatalf("SessionPath failed: %v", err)
+	}
+
+	expectedJSONPath := filepath.Join(expectedSessionsDir, "sess_abc", "session.json")
+	if sessionJSONPath != expectedJSONPath {
+		t.Errorf("expected session.json path to be %q, got %q", expectedJSONPath, sessionJSONPath)
+	}
+}

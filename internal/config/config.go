@@ -70,3 +70,30 @@ func CredentialsPath() (string, error) {
 	}
 	return filepath.Join(dir, "credentials.json"), nil
 }
+
+// SessionsDir returns the path to the sessions directory within the config root.
+// It ensures that the sessions directory exists with 0700 permissions.
+func SessionsDir() (string, error) {
+	dir, err := Dir()
+	if err != nil {
+		return "", err
+	}
+	sessionsDir := filepath.Join(dir, "sessions")
+	if err := os.MkdirAll(sessionsDir, 0700); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(sessionsDir, 0700); err != nil {
+		return "", err
+	}
+	return sessionsDir, nil
+}
+
+// SessionPath returns the path to the directory or a file within a session directory.
+func SessionPath(sessionID string, parts ...string) (string, error) {
+	sessionsDir, err := SessionsDir()
+	if err != nil {
+		return "", err
+	}
+	allParts := append([]string{sessionsDir, sessionID}, parts...)
+	return filepath.Join(allParts...), nil
+}
