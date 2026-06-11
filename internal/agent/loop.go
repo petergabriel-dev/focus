@@ -79,6 +79,8 @@ func toProviderTranscript(messages []Message) []provider.TranscriptMessage {
 			switch p.Type {
 			case PartText:
 				textParts = append(textParts, p.Text)
+			case PartThinking:
+				// Excluded from provider transcript
 			case PartToolCall:
 				itemID := p.ToolCall.ItemID
 				if itemID == "" {
@@ -218,6 +220,25 @@ func (a *Agent) Run(ctx context.Context, branchID string, userInput string, maxT
 
 		for ev := range stream.Events {
 			switch ev.Type {
+			case provider.EventThinkingStart:
+				asstMsg.Content = append(asstMsg.Content, ContentPart{
+					Type: PartThinking,
+				})
+				a.sink.Emit(AgentEvent{Type: "thinking_start", Payload: &asstMsg})
+
+			case provider.EventThinkingDelta:
+				if len(asstMsg.Content) == 0 || asstMsg.Content[len(asstMsg.Content)-1].Type != PartThinking {
+					asstMsg.Content = append(asstMsg.Content, ContentPart{
+						Type: PartThinking,
+					})
+				}
+				lastIdx := len(asstMsg.Content) - 1
+				asstMsg.Content[lastIdx].Text += ev.Delta
+				a.sink.Emit(AgentEvent{Type: "thinking_delta", Payload: ev.Delta})
+
+			case provider.EventThinkingEnd:
+				a.sink.Emit(AgentEvent{Type: "thinking_end", Payload: &asstMsg})
+
 			case provider.EventTextStart:
 				asstMsg.Content = append(asstMsg.Content, ContentPart{
 					Type: PartText,
@@ -383,6 +404,14 @@ func (a *Agent) Run(ctx context.Context, branchID string, userInput string, maxT
 
 			// Append results in exact assistant-message call order (deterministic)
 			for _, res := range results {
+				toolResVal := AgentToolResult{
+					CallID:   res.CallID,
+					Name:     res.Name,
+					Content:  res.Content,
+					IsError:  res.IsError,
+					Metadata: res.Metadata,
+				}
+
 				resultMsg := Message{
 					ID:        a.idGen(),
 					ParentID:  headNodeID,
@@ -391,14 +420,8 @@ func (a *Agent) Run(ctx context.Context, branchID string, userInput string, maxT
 					CreatedAt: a.clock(),
 					Content: []ContentPart{
 						{
-							Type: PartToolResult,
-							ToolResult: &AgentToolResult{
-								CallID:   res.CallID,
-								Name:     res.Name,
-								Content:  res.Content,
-								IsError:  res.IsError,
-								Metadata: res.Metadata,
-							},
+							Type:       PartToolResult,
+							ToolResult: &toolResVal,
 						},
 					},
 					Status: StatusComplete,
@@ -411,6 +434,8 @@ func (a *Agent) Run(ctx context.Context, branchID string, userInput string, maxT
 					return fmt.Errorf("update head to tool result: %w", headErr)
 				}
 				headNodeID = resultMsg.ID
+
+				a.sink.Emit(AgentEvent{Type: "tool_result", Payload: toolResVal})
 			}
 
 			a.sink.Emit(AgentEvent{Type: "tool_exec_done", Payload: len(toolCalls)})

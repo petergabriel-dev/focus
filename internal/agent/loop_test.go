@@ -598,3 +598,100 @@ func TestAgentLoop_HardenAbortPath(t *testing.T) {
 		t.Error("expected persistence failure on abort path to be reported to the event sink")
 	}
 }
+
+func TestAgentThinkingAndToolResultEvents(t *testing.T) {
+	fixture1 := `data: {"type": "response.created", "response": {"id": "resp_thinking"}}
+
+data: {"type": "response.reasoning_summary_part.added"}
+
+data: {"type": "response.reasoning_summary_text.delta", "delta": "analysing requirements"}
+
+data: {"type": "response.reasoning_summary_part.done"}
+
+data: {"type": "response.output_item.added", "item": {"id": "call_t1", "type": "function_call", "name": "read"}}
+
+data: {"type": "response.output_item.done", "item": {"id": "call_t1", "type": "function_call"}}
+
+data: {"type": "response.completed", "response": {"id": "resp_thinking", "status": "completed"}}
+`
+	fixture2 := `data: {"type": "response.created", "response": {"id": "resp_done"}}
+
+data: {"type": "response.output_item.added", "item": {"type": "message"}}
+
+data: {"type": "response.output_text.delta", "delta": "done"}
+
+data: {"type": "response.output_item.done", "item": {"type": "message"}}
+
+data: {"type": "response.completed", "response": {"id": "resp_done", "status": "completed"}}
+`
+
+	prov := &mockProvider{
+		fixtures: []string{fixture1, fixture2},
+	}
+	reg := &mockToolRegistry{
+		results: map[string]tools.ToolResult{
+			"read": {IsError: false, Content: "some content"},
+		},
+	}
+	store := NewMemorySessionStore()
+	sink := &mockEventSink{}
+	prompt := NewDefaultSystemPromptSource()
+
+	agent := NewAgent(prov, reg, store, prompt, sink, nil, nil)
+
+	err := agent.Run(context.Background(), "main", "start", 5)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	ctxMsg, _ := store.LoadBranchContext("main")
+	if len(ctxMsg) < 4 {
+		t.Fatalf("Expected at least 4 messages in history, got %d", len(ctxMsg))
+	}
+
+	asstMsg1 := ctxMsg[1]
+	if asstMsg1.Role != "assistant" {
+		t.Fatalf("Expected second message to be assistant, got %s", asstMsg1.Role)
+	}
+
+	var foundThinking bool
+	var thinkingContent string
+	for _, p := range asstMsg1.Content {
+		if p.Type == PartThinking {
+			foundThinking = true
+			thinkingContent = p.Text
+		}
+	}
+	if !foundThinking {
+		t.Error("Expected to find PartThinking part in assistant message content")
+	}
+	if thinkingContent != "analysing requirements" {
+		t.Errorf("Expected thinking content to be 'analysing requirements', got %q", thinkingContent)
+	}
+
+	var foundToolResultEvent bool
+	var emittedToolResult AgentToolResult
+	sink.mu.Lock()
+	for _, ev := range sink.events {
+		if ev.Type == "tool_result" {
+			foundToolResultEvent = true
+			emittedToolResult = ev.Payload.(AgentToolResult)
+		}
+	}
+	sink.mu.Unlock()
+
+	if !foundToolResultEvent {
+		t.Error("Expected to find tool_result event emitted to event sink")
+	}
+	if emittedToolResult.Name != "read" || emittedToolResult.Content != "some content" {
+		t.Errorf("Unexpected emitted tool result: %+v", emittedToolResult)
+	}
+
+	providerTranscript := toProviderTranscript(ctxMsg)
+	for _, pm := range providerTranscript {
+		if strings.Contains(pm.Content, "analysing requirements") {
+			t.Errorf("Expected provider transcript message to NOT contain thinking content, but got: %q", pm.Content)
+		}
+	}
+}
+
