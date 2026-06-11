@@ -178,3 +178,62 @@ func TestTUI_GoldenView(t *testing.T) {
 		t.Error("expected View to render footer key hints")
 	}
 }
+
+func TestTUI_ToolCallAndCtrlOToggle(t *testing.T) {
+	a, tempDir := setupTUIApp(t)
+	defer os.RemoveAll(tempDir)
+
+	m := NewModel(a)
+
+	newModel, _ := m.Update(app.ToolCallStartMsg{Name: "read", ID: "call_t1"})
+	updatedModel := newModel.(Model)
+
+	if updatedModel.status != "tool:read" {
+		t.Errorf("expected status 'tool:read', got %s", updatedModel.status)
+	}
+
+	if len(updatedModel.transcript) != 1 {
+		t.Fatalf("expected assistant transcript item, got %d", len(updatedModel.transcript))
+	}
+
+	asstItem := updatedModel.transcript[0]
+	if len(asstItem.tools) != 1 {
+		t.Fatalf("expected 1 tool, got %d", len(asstItem.tools))
+	}
+
+	toolCall := asstItem.tools[0]
+	if toolCall.name != "read" || toolCall.id != "call_t1" || toolCall.expanded {
+		t.Errorf("unexpected tool call state: %+v", toolCall)
+	}
+
+	newModel, _ = updatedModel.Update(app.ToolResultMsg{
+		Name:    "read",
+		CallID:  "call_t1",
+		Content: "file content mock data that is long",
+		IsError: false,
+	})
+	updatedModel = newModel.(Model)
+
+	asstItem = updatedModel.transcript[0]
+	toolCall = asstItem.tools[0]
+	if toolCall.result != "file content mock data that is long" || toolCall.isError {
+		t.Errorf("unexpected tool result state: %+v", toolCall)
+	}
+
+	newModel, _ = updatedModel.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
+	updatedModel = newModel.(Model)
+
+	asstItem = updatedModel.transcript[0]
+	if !asstItem.tools[0].expanded {
+		t.Error("expected tool call to be expanded after pressing Ctrl+O")
+	}
+
+	newModel, _ = updatedModel.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
+	updatedModel = newModel.(Model)
+
+	asstItem = updatedModel.transcript[0]
+	if asstItem.tools[0].expanded {
+		t.Error("expected tool call to be collapsed after pressing Ctrl+O again")
+	}
+}
+

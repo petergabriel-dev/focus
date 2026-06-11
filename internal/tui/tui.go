@@ -213,10 +213,20 @@ func (m *Model) updateViewportContent() {
 				sb.WriteString("\n")
 
 				if tool.expanded {
-					sb.WriteString(styleThinkingText.Render(fmt.Sprintf("Arguments: %s", tool.arguments)))
-					sb.WriteString("\n")
+					if tool.arguments != "" {
+						argsText := tool.arguments
+						if len(argsText) > 1000 {
+							argsText = argsText[:1000] + " ... [TRUNCATED]"
+						}
+						sb.WriteString(styleThinkingText.Render(fmt.Sprintf("Arguments: %s", argsText)))
+						sb.WriteString("\n")
+					}
 					if tool.result != "" {
-						sb.WriteString(styleAsstText.Render(fmt.Sprintf("Result: %s", tool.result)))
+						resText := tool.result
+						if len(resText) > 1000 {
+							resText = resText[:1000] + " ... [TRUNCATED]"
+						}
+						sb.WriteString(styleAsstText.Render(fmt.Sprintf("Result: %s", resText)))
 						sb.WriteString("\n")
 					}
 				}
@@ -262,6 +272,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.status == "streaming" || m.status == "thinking" || strings.HasPrefix(m.status, "tool:") {
 				m.status = "aborting"
 				m.app.Cancel()
+			}
+			return m, nil
+
+		case tea.KeyCtrlO:
+			if len(m.transcript) > 0 {
+				for i := len(m.transcript) - 1; i >= 0; i-- {
+					if m.transcript[i].role == "assistant" && len(m.transcript[i].tools) > 0 {
+						idx := m.focusedToolIdx
+						if idx < 0 || idx >= len(m.transcript[i].tools) {
+							idx = len(m.transcript[i].tools) - 1
+						}
+						if idx >= 0 && idx < len(m.transcript[i].tools) {
+							m.transcript[i].tools[idx].expanded = !m.transcript[i].tools[idx].expanded
+							m.updateViewportContent()
+						}
+						break
+					}
+				}
 			}
 			return m, nil
 
@@ -438,7 +466,7 @@ func (m Model) View() string {
 	sb.WriteString("\n")
 
 	// 5. Footer
-	footerText := "Enter: Send | Shift+Enter: Newline | Esc: Abort | Ctrl+C: Quit"
+	footerText := "Enter: Send | Shift+Enter: Newline | Esc: Abort | Ctrl+O: Toggle Tool | Ctrl+C: Quit"
 	sb.WriteString(styleFooter.Render(footerText))
 
 	return sb.String()
