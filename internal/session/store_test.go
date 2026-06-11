@@ -491,7 +491,6 @@ func TestStore_WithinSessionOps(t *testing.T) {
 		t.Errorf("expected child navigate to yield child3, got %s", next)
 	}
 
-	// Navigate to sibling of child2 (should navigate to child1 since parent is root)
 	// First navigate to child2
 	_, _ = store.Navigate("node", "child2")
 	next, err = store.Navigate("sibling", "")
@@ -502,3 +501,83 @@ func TestStore_WithinSessionOps(t *testing.T) {
 		t.Errorf("expected sibling of child2 to navigate to child1, got %s", next)
 	}
 }
+
+func TestStore_BranchesAccessor(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "focus-store-branches-test")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	sessionID := "sess_branches_test"
+	sessDir := filepath.Join(tempDir, "sessions", sessionID)
+	helperCreateSessionFiles(t, sessDir, sessionID)
+
+	clockVal := time.Date(2026, 6, 11, 12, 0, 0, 0, time.UTC)
+	fakeClock := func() time.Time { return clockVal }
+
+	store, err := NewStore(sessDir, fakeClock)
+	if err != nil {
+		t.Fatalf("failed to create NewStore: %v", err)
+	}
+
+	addNode := func(id, parent string) {
+		msg := agent.Message{
+			ID:        id,
+			ParentID:  parent,
+			TurnID:    "turn_1",
+			Role:      "user",
+			CreatedAt: clockVal,
+			Status:    agent.StatusComplete,
+		}
+		if err := store.AppendNode(msg); err != nil {
+			t.Fatalf("AppendNode failed: %v", err)
+		}
+	}
+
+	addNode("msg_root", "")
+	addNode("msg_left", "msg_root")
+	addNode("msg_right", "msg_root")
+
+	if err := store.UpdateHead("main", "msg_left"); err != nil {
+		t.Fatalf("UpdateHead failed: %v", err)
+	}
+
+	if err := store.BranchAt("msg_right", "feature"); err != nil {
+		t.Fatalf("BranchAt failed: %v", err)
+	}
+
+	branches, activeBranch := store.Branches()
+
+	if activeBranch != "feature" {
+		t.Errorf("Expected active branch to be 'feature', got %q", activeBranch)
+	}
+
+	if len(branches) != 2 {
+		t.Fatalf("Expected 2 branches, got %d", len(branches))
+	}
+
+	mainBranch, ok := branches["main"]
+	if !ok {
+		t.Error("Expected branch 'main' to exist")
+	} else if mainBranch.HeadNodeID != "msg_left" {
+		t.Errorf("Expected main head to be 'msg_left', got %q", mainBranch.HeadNodeID)
+	}
+
+	featBranch, ok := branches["feature"]
+	if !ok {
+		t.Error("Expected branch 'feature' to exist")
+	} else if featBranch.HeadNodeID != "msg_right" {
+		t.Errorf("Expected feature head to be 'msg_right', got %q", featBranch.HeadNodeID)
+	}
+
+	if err := store.SwitchBranch("main"); err != nil {
+		t.Fatalf("SwitchBranch failed: %v", err)
+	}
+
+	branches, activeBranch = store.Branches()
+	if activeBranch != "main" {
+		t.Errorf("Expected active branch to be 'main' after switch, got %q", activeBranch)
+	}
+}
+

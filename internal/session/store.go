@@ -580,6 +580,18 @@ func (s *Store) ActiveBranchID() string {
 	return s.session.ActiveBranchID
 }
 
+// Branches returns a copy of all branches in the session and the active branch ID.
+func (s *Store) Branches() (map[string]BranchInfo, string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	res := make(map[string]BranchInfo)
+	for k, v := range s.branches.Branches {
+		res[k] = v
+	}
+	return res, s.branches.ActiveBranchID
+}
+
 func (s *Store) ActiveNodeID() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
