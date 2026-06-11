@@ -27,15 +27,21 @@ type IndexFile struct {
 	Sessions      []IndexSession `json:"sessions"`
 }
 
+type ForkedFromInfo struct {
+	SourceSessionID string `json:"sourceSessionId"`
+	SourceNodeID    string `json:"sourceNodeId"`
+}
+
 type SessionFile struct {
-	SchemaVersion  int       `json:"schemaVersion"`
-	SessionID      string    `json:"sessionId"`
-	CreatedAt      time.Time `json:"createdAt"`
-	UpdatedAt      time.Time `json:"updatedAt"`
-	WorkingDir     string    `json:"workingDir"`
-	Name           string    `json:"name"`
-	ActiveBranchID string    `json:"activeBranchId"`
-	ActiveNodeID   string    `json:"activeNodeId"`
+	SchemaVersion  int             `json:"schemaVersion"`
+	SessionID      string          `json:"sessionId"`
+	CreatedAt      time.Time       `json:"createdAt"`
+	UpdatedAt      time.Time       `json:"updatedAt"`
+	WorkingDir     string          `json:"workingDir"`
+	Name           string          `json:"name"`
+	ActiveBranchID string          `json:"activeBranchId"`
+	ActiveNodeID   string          `json:"activeNodeId"`
+	ForkedFrom     *ForkedFromInfo `json:"forkedFrom,omitempty"`
 }
 
 type BranchInfo struct {
