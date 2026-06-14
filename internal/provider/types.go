@@ -201,11 +201,12 @@ type TranscriptMessage struct {
 
 // Request represents a model generation request.
 type Request struct {
-	Model        Model
-	SystemPrompt string
-	Messages     []UserMessage       // Backward compatibility / fallback
-	Transcript   []TranscriptMessage // Multi-turn transcript input
-	Tools        []ToolSchema        // Available tools
+	Model           Model
+	SystemPrompt    string
+	Messages        []UserMessage       // Backward compatibility / fallback
+	Transcript      []TranscriptMessage // Multi-turn transcript input
+	Tools           []ToolSchema        // Available tools
+	ReasoningEffort ThinkingLevel
 }
 
 // UserMessage represents a text message from the user (for backward compatibility).

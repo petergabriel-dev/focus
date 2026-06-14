@@ -352,3 +352,90 @@ func TestThinkingLevels(t *testing.T) {
 		}
 	})
 }
+
+func TestBuildRequestReasoningEffort(t *testing.T) {
+	creds := &auth.Credentials{
+		Access: "test-access-token",
+	}
+	client := NewCodexClient(creds, http.DefaultClient)
+
+	// Helper to extract reasoning from built request
+	getReasoning := func(req *Request) (*requestBodyReasoning, bool) {
+		httpReq, err := client.BuildRequest(context.Background(), req)
+		if err != nil {
+			t.Fatalf("BuildRequest failed: %v", err)
+		}
+		bodyBytes, err := io.ReadAll(httpReq.Body)
+		if err != nil {
+			t.Fatalf("Failed to read body: %v", err)
+		}
+		var parsedBody requestBody
+		if err := json.Unmarshal(bodyBytes, &parsedBody); err != nil {
+			t.Fatalf("Failed to unmarshal body: %v", err)
+		}
+		return parsedBody.Reasoning, parsedBody.Reasoning != nil
+	}
+
+	// Case 1: Low effort
+	t.Run("Low effort", func(t *testing.T) {
+		req := &Request{
+			Model:           ModelGPT54,
+			ReasoningEffort: ThinkingLevelLow,
+		}
+		reasoning, present := getReasoning(req)
+		if !present {
+			t.Fatal("Expected reasoning block to be present")
+		}
+		if reasoning.Effort != "low" {
+			t.Errorf("Expected effort to be 'low', got %q", reasoning.Effort)
+		}
+		if reasoning.Summary != "auto" {
+			t.Errorf("Expected summary to be 'auto', got %q", reasoning.Summary)
+		}
+	})
+
+	// Case 2: Off effort (omits reasoning block)
+	t.Run("Off effort", func(t *testing.T) {
+		req := &Request{
+			Model:           ModelGPT54,
+			ReasoningEffort: ThinkingLevelOff,
+		}
+		_, present := getReasoning(req)
+		if present {
+			t.Error("Expected reasoning block to be omitted (nil)")
+		}
+	})
+
+	// Case 3: XHigh effort (wires via ThinkingLevelMap)
+	t.Run("XHigh effort", func(t *testing.T) {
+		req := &Request{
+			Model:           ModelGPT54,
+			ReasoningEffort: ThinkingLevelXHigh,
+		}
+		reasoning, present := getReasoning(req)
+		if !present {
+			t.Fatal("Expected reasoning block to be present")
+		}
+		if reasoning.Effort != "xhigh" {
+			t.Errorf("Expected effort to be 'xhigh', got %q", reasoning.Effort)
+		}
+	})
+
+	// Case 4: Empty effort (backwards compatible)
+	t.Run("Empty effort", func(t *testing.T) {
+		req := &Request{
+			Model:           ModelGPT54,
+			ReasoningEffort: "",
+		}
+		reasoning, present := getReasoning(req)
+		if !present {
+			t.Fatal("Expected reasoning block to be present")
+		}
+		if reasoning.Effort != "" {
+			t.Errorf("Expected effort to be empty, got %q", reasoning.Effort)
+		}
+		if reasoning.Summary != "auto" {
+			t.Errorf("Expected summary to be 'auto', got %q", reasoning.Summary)
+		}
+	})
+}

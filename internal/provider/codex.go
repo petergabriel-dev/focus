@@ -143,6 +143,33 @@ func (c *CodexClient) BuildRequest(ctx context.Context, req *Request) (*http.Req
 		systemPrompt = "You are a helpful assistant."
 	}
 
+	var reasoning *requestBodyReasoning
+	if req.ReasoningEffort != ThinkingLevelOff {
+		effortStr := ""
+		if req.ReasoningEffort != "" {
+			effortStr = string(req.ReasoningEffort)
+			if req.Model.ThinkingLevelMap != nil {
+				if mapped, exists := req.Model.ThinkingLevelMap[effortStr]; exists {
+					if mapped == nil {
+						effortStr = ""
+					} else {
+						effortStr = *mapped
+					}
+				}
+			}
+		}
+		if req.ReasoningEffort == "" {
+			reasoning = &requestBodyReasoning{
+				Summary: "auto",
+			}
+		} else if effortStr != "" {
+			reasoning = &requestBodyReasoning{
+				Effort:  effortStr,
+				Summary: "auto",
+			}
+		}
+	}
+
 	body := requestBody{
 		Model:        req.Model.ID,
 		Store:        false,
@@ -152,10 +179,8 @@ func (c *CodexClient) BuildRequest(ctx context.Context, req *Request) (*http.Req
 		Text: requestBodyText{
 			Verbosity: "low",
 		},
-		Include: []string{"reasoning.encrypted_content"},
-		Reasoning: &requestBodyReasoning{
-			Summary: "auto",
-		},
+		Include:           []string{"reasoning.encrypted_content"},
+		Reasoning:         reasoning,
 		ToolChoice:        "auto",
 		ParallelToolCalls: true,
 		Tools:             tools,
