@@ -33,15 +33,17 @@ type ForkedFromInfo struct {
 }
 
 type SessionFile struct {
-	SchemaVersion  int             `json:"schemaVersion"`
-	SessionID      string          `json:"sessionId"`
-	CreatedAt      time.Time       `json:"createdAt"`
-	UpdatedAt      time.Time       `json:"updatedAt"`
-	WorkingDir     string          `json:"workingDir"`
-	Name           string          `json:"name"`
-	ActiveBranchID string          `json:"activeBranchId"`
-	ActiveNodeID   string          `json:"activeNodeId"`
-	ForkedFrom     *ForkedFromInfo `json:"forkedFrom,omitempty"`
+	SchemaVersion   int             `json:"schemaVersion"`
+	SessionID       string          `json:"sessionId"`
+	CreatedAt       time.Time       `json:"createdAt"`
+	UpdatedAt       time.Time       `json:"updatedAt"`
+	WorkingDir      string          `json:"workingDir"`
+	Name            string          `json:"name"`
+	ActiveBranchID  string          `json:"activeBranchId"`
+	ActiveNodeID    string          `json:"activeNodeId"`
+	ForkedFrom      *ForkedFromInfo `json:"forkedFrom,omitempty"`
+	Model           string          `json:"model,omitempty"`
+	ReasoningEffort string          `json:"reasoningEffort,omitempty"`
 }
 
 type BranchInfo struct {
@@ -355,6 +357,36 @@ func (s *Store) UpdateHead(branchID string, nodeID string) error {
 
 	// Mirror to index.json
 	return s.mirrorToIndex()
+}
+
+func (s *Store) Model() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.session.Model
+}
+
+func (s *Store) SetModel(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.session.Model = id
+	s.session.UpdatedAt = s.clock()
+	sessionPath := filepath.Join(s.dir, "session.json")
+	return atomicWriteJSON(sessionPath, s.session)
+}
+
+func (s *Store) ReasoningEffort() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.session.ReasoningEffort
+}
+
+func (s *Store) SetReasoningEffort(level string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.session.ReasoningEffort = level
+	s.session.UpdatedAt = s.clock()
+	sessionPath := filepath.Join(s.dir, "session.json")
+	return atomicWriteJSON(sessionPath, s.session)
 }
 
 func (s *Store) LoadBranchContext(branchID string) ([]agent.Message, error) {

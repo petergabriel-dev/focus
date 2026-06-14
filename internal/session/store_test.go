@@ -581,3 +581,114 @@ func TestStore_BranchesAccessor(t *testing.T) {
 	}
 }
 
+func TestSessionModelAndEffort(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "focus-store-test-model-effort")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	sessionsRoot := filepath.Join(tempDir, "sessions")
+	mgr := NewManager(sessionsRoot, nil, nil)
+
+	// 1. Verify Create seeds defaults
+	sessID, err := mgr.Create("/dummy", "my session")
+	if err != nil {
+		t.Fatalf("failed to create session: %v", err)
+	}
+
+	store, err := mgr.Open(sessID)
+	if err != nil {
+		t.Fatalf("failed to open session: %v", err)
+	}
+
+	if store.Model() != "gpt-5.4" {
+		t.Errorf("expected default model 'gpt-5.4', got %q", store.Model())
+	}
+	if store.ReasoningEffort() != "medium" {
+		t.Errorf("expected default effort 'medium', got %q", store.ReasoningEffort())
+	}
+
+	// 2. Verify SetModel and SetReasoningEffort persist to disk
+	if err := store.SetModel("gpt-5.5"); err != nil {
+		t.Fatalf("failed to set model: %v", err)
+	}
+	if err := store.SetReasoningEffort("high"); err != nil {
+		t.Fatalf("failed to set reasoning effort: %v", err)
+	}
+
+	// Re-open store to verify persistence
+	store2, err := mgr.Open(sessID)
+	if err != nil {
+		t.Fatalf("failed to reopen session: %v", err)
+	}
+	if store2.Model() != "gpt-5.5" {
+		t.Errorf("expected model 'gpt-5.5' after reopen, got %q", store2.Model())
+	}
+	if store2.ReasoningEffort() != "high" {
+		t.Errorf("expected effort 'high' after reopen, got %q", store2.ReasoningEffort())
+	}
+
+	// 3. Verify ForkNewSession copies both
+	// We need a node in store2 so we can fork it
+	dummyNode := agent.Message{
+		ID:        "msg_root",
+		Role:      "user",
+		CreatedAt: time.Now(),
+		Status:    agent.StatusComplete,
+	}
+	if err := store2.AppendNode(dummyNode); err != nil {
+		t.Fatalf("failed to append node: %v", err)
+	}
+	if err := store2.UpdateHead("main", "msg_root"); err != nil {
+		t.Fatalf("failed to update head: %v", err)
+	}
+
+	forkedID, err := mgr.ForkNewSession(sessID, "msg_root")
+	if err != nil {
+		t.Fatalf("failed to fork session: %v", err)
+	}
+
+	forkedStore, err := mgr.Open(forkedID)
+	if err != nil {
+		t.Fatalf("failed to open forked session: %v", err)
+	}
+	if forkedStore.Model() != "gpt-5.5" {
+		t.Errorf("expected forked model to be 'gpt-5.5', got %q", forkedStore.Model())
+	}
+	if forkedStore.ReasoningEffort() != "high" {
+		t.Errorf("expected forked effort to be 'high', got %q", forkedStore.ReasoningEffort())
+	}
+
+	// 4. Verify backwards compatibility (missing fields in session.json)
+	compatSessID := "sess_compat"
+	compatDir := filepath.Join(sessionsRoot, compatSessID)
+	if err := os.MkdirAll(compatDir, 0700); err != nil {
+		t.Fatalf("failed to create compat dir: %v", err)
+	}
+
+	// Raw session JSON without model/reasoningEffort
+	rawJSON := `{"schemaVersion":1,"sessionId":"sess_compat","createdAt":"2026-06-11T12:00:00Z","updatedAt":"2026-06-11T12:00:00Z","workingDir":"/compat","name":"compat session","activeBranchId":"main","activeNodeId":""}`
+	if err := os.WriteFile(filepath.Join(compatDir, "session.json"), []byte(rawJSON), 0600); err != nil {
+		t.Fatalf("failed to write compat session.json: %v", err)
+	}
+	branchesJSON := `{"schemaVersion":1,"activeBranchId":"main","branches":{"main":{"headNodeId":"","label":"main"}}}`
+	if err := os.WriteFile(filepath.Join(compatDir, "branches.json"), []byte(branchesJSON), 0600); err != nil {
+		t.Fatalf("failed to write compat branches.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(compatDir, "nodes.jsonl"), []byte(""), 0600); err != nil {
+		t.Fatalf("failed to write compat nodes.jsonl: %v", err)
+	}
+
+	compatStore, err := mgr.Open(compatSessID)
+	if err != nil {
+		t.Fatalf("failed to open compat session: %v", err)
+	}
+	if compatStore.Model() != "" {
+		t.Errorf("expected empty model for compat session, got %q", compatStore.Model())
+	}
+	if compatStore.ReasoningEffort() != "" {
+		t.Errorf("expected empty reasoning effort for compat session, got %q", compatStore.ReasoningEffort())
+	}
+}
+

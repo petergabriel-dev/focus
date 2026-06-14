@@ -59,14 +59,16 @@ func (m *Manager) Create(workingDir string, name string) (string, error) {
 
 	now := m.clock()
 	session := SessionFile{
-		SchemaVersion:  SchemaVersion,
-		SessionID:      id,
-		CreatedAt:      now,
-		UpdatedAt:      now,
-		WorkingDir:     workingDir,
-		Name:           name,
-		ActiveBranchID: "main",
-		ActiveNodeID:   "",
+		SchemaVersion:   SchemaVersion,
+		SessionID:       id,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+		WorkingDir:      workingDir,
+		Name:            name,
+		ActiveBranchID:  "main",
+		ActiveNodeID:    "",
+		Model:           "gpt-5.4",
+		ReasoningEffort: "medium",
 	}
 	if err := atomicWriteJSON(filepath.Join(sessionDir, "session.json"), session); err != nil {
 		return "", err
@@ -176,18 +178,20 @@ func (m *Manager) ForkNewSession(srcID string, nodeID string) (string, error) {
 
 	now := m.clock()
 	session := SessionFile{
-		SchemaVersion:  SchemaVersion,
-		SessionID:      forkedID,
-		CreatedAt:      now,
-		UpdatedAt:      now,
-		WorkingDir:     srcStore.session.WorkingDir,
-		Name:           fmt.Sprintf("Fork of %s", srcStore.session.Name),
-		ActiveBranchID: "main",
-		ActiveNodeID:   nodeID,
+		SchemaVersion:   SchemaVersion,
+		SessionID:       forkedID,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+		WorkingDir:      srcStore.session.WorkingDir,
+		Name:            fmt.Sprintf("Fork of %s", srcStore.session.Name),
+		ActiveBranchID:  "main",
+		ActiveNodeID:    nodeID,
 		ForkedFrom: &ForkedFromInfo{
 			SourceSessionID: srcID,
 			SourceNodeID:    nodeID,
 		},
+		Model:           srcStore.session.Model,
+		ReasoningEffort: srcStore.session.ReasoningEffort,
 	}
 	if err := atomicWriteJSON(filepath.Join(sessionDir, "session.json"), session); err != nil {
 		return "", err
