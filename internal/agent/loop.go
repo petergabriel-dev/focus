@@ -26,14 +26,15 @@ type ToolRegistry interface {
 
 // Agent orchestrates the headless multi-turn coding loop.
 type Agent struct {
-	provider     Provider
-	registry     ToolRegistry
-	store        SessionStore
-	promptSource SystemPromptSource
-	sink         EventSink
-	clock        func() time.Time
-	idGen        func() string
-	Model        provider.Model
+	provider        Provider
+	registry        ToolRegistry
+	store           SessionStore
+	promptSource    SystemPromptSource
+	sink            EventSink
+	clock           func() time.Time
+	idGen           func() string
+	Model           provider.Model
+	ReasoningEffort provider.ThinkingLevel
 }
 
 func defaultIDGen() string {
@@ -196,10 +197,11 @@ func (a *Agent) Run(ctx context.Context, branchID string, userInput string, maxT
 			model = provider.DefaultModel()
 		}
 		req := &provider.Request{
-			Model:        model,
-			SystemPrompt: prompt,
-			Transcript:   toProviderTranscript(contextMessages),
-			Tools:        schemas,
+			Model:           model,
+			SystemPrompt:    prompt,
+			Transcript:      toProviderTranscript(contextMessages),
+			Tools:           schemas,
+			ReasoningEffort: a.ReasoningEffort,
 		}
 
 		stream, err := a.provider.Stream(ctx, req)

@@ -695,3 +695,40 @@ data: {"type": "response.completed", "response": {"id": "resp_done", "status": "
 	}
 }
 
+func TestAgentReasoningEffort(t *testing.T) {
+	fixture := `data: {"type": "response.created", "response": {"id": "resp_1"}}
+
+data: {"type": "response.output_item.added", "item": {"type": "message"}}
+
+data: {"type": "response.output_text.delta", "delta": "hello"}
+
+data: {"type": "response.output_item.done", "item": {"type": "message"}}
+
+data: {"type": "response.completed", "response": {"id": "resp_1", "status": "completed"}}
+`
+	prov := &mockProvider{
+		fixtures: []string{fixture},
+	}
+	reg := &mockToolRegistry{}
+	store := NewMemorySessionStore()
+	sink := &mockEventSink{}
+	prompt := NewDefaultSystemPromptSource()
+
+	agent := NewAgent(prov, reg, store, prompt, sink, nil, nil)
+	agent.ReasoningEffort = provider.ThinkingLevelLow
+
+	err := agent.Run(context.Background(), "main", "hello", 1)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	prov.mu.Lock()
+	defer prov.mu.Unlock()
+	if len(prov.calls) != 1 {
+		t.Fatalf("expected 1 call to provider, got %d", len(prov.calls))
+	}
+	if prov.calls[0].ReasoningEffort != provider.ThinkingLevelLow {
+		t.Errorf("expected provider Request.ReasoningEffort to be 'low', got %q", prov.calls[0].ReasoningEffort)
+	}
+}
+
