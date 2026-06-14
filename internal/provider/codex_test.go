@@ -257,3 +257,98 @@ func TestStreamErrorMapping(t *testing.T) {
 		})
 	}
 }
+
+func TestThinkingLevels(t *testing.T) {
+	// 1. Test ModelByID
+	t.Run("ModelByID", func(t *testing.T) {
+		m, found := ModelByID("gpt-5.4")
+		if !found {
+			t.Fatal("Expected gpt-5.4 to be found")
+		}
+		if m.ID != "gpt-5.4" {
+			t.Errorf("Expected model ID to be gpt-5.4, got %s", m.ID)
+		}
+		if !m.Reasoning {
+			t.Errorf("Expected gpt-5.4 to support reasoning")
+		}
+
+		m55, found := ModelByID("gpt-5.5")
+		if !found {
+			t.Fatal("Expected gpt-5.5 to be found")
+		}
+		if m55.ID != "gpt-5.5" {
+			t.Errorf("Expected model ID to be gpt-5.5, got %s", m55.ID)
+		}
+
+		_, found = ModelByID("non-existent-model")
+		if found {
+			t.Error("Expected non-existent-model not to be found")
+		}
+	})
+
+	// 2. Test SupportedThinkingLevels
+	t.Run("SupportedThinkingLevels", func(t *testing.T) {
+		models := []Model{ModelGPT53CodexSpark, ModelGPT54, ModelGPT54Mini, ModelGPT55}
+		expectedLevels := []ThinkingLevel{
+			ThinkingLevelMinimal,
+			ThinkingLevelLow,
+			ThinkingLevelMedium,
+			ThinkingLevelHigh,
+			ThinkingLevelXHigh,
+		}
+
+		for _, model := range models {
+			levels := SupportedThinkingLevels(model)
+			if len(levels) != len(expectedLevels) {
+				t.Fatalf("Model %s: expected %d supported levels, got %d", model.ID, len(expectedLevels), len(levels))
+			}
+			for i, lvl := range levels {
+				if lvl != expectedLevels[i] {
+					t.Errorf("Model %s: expected level at %d to be %s, got %s", model.ID, i, expectedLevels[i], lvl)
+				}
+			}
+		}
+
+		nonReasoningModel := Model{
+			ID:        "non-reasoning",
+			Reasoning: false,
+		}
+		nonReasoningLevels := SupportedThinkingLevels(nonReasoningModel)
+		if len(nonReasoningLevels) != 1 || nonReasoningLevels[0] != ThinkingLevelOff {
+			t.Errorf("Expected non-reasoning model to support only 'off', got %v", nonReasoningLevels)
+		}
+	})
+
+	// 3. Test ClampThinkingLevel
+	t.Run("ClampThinkingLevel", func(t *testing.T) {
+		// Reasoning model (gpt-5.4) supports minimal, low, medium, high, xhigh
+		m := ModelGPT54
+
+		// Supported should return itself
+		if val := ClampThinkingLevel(m, ThinkingLevelMedium); val != ThinkingLevelMedium {
+			t.Errorf("Expected Clamp(medium) -> medium, got %s", val)
+		}
+		if val := ClampThinkingLevel(m, ThinkingLevelXHigh); val != ThinkingLevelXHigh {
+			t.Errorf("Expected Clamp(xhigh) -> xhigh, got %s", val)
+		}
+
+		// 'off' is unsupported by gpt-5.4, should clamp to nearest supported, which is 'minimal'
+		if val := ClampThinkingLevel(m, ThinkingLevelOff); val != ThinkingLevelMinimal {
+			t.Errorf("Expected Clamp(off) -> minimal, got %s", val)
+		}
+
+		// Unknown levels should return the first available (minimal)
+		if val := ClampThinkingLevel(m, ThinkingLevel("invalid")); val != ThinkingLevelMinimal {
+			t.Errorf("Expected Clamp(invalid) -> minimal, got %s", val)
+		}
+
+		// Non-reasoning model supports only 'off'
+		nrm := Model{ID: "non-reasoning", Reasoning: false}
+		if val := ClampThinkingLevel(nrm, ThinkingLevelHigh); val != ThinkingLevelOff {
+			t.Errorf("Expected non-reasoning Clamp(high) -> off, got %s", val)
+		}
+		if val := ClampThinkingLevel(nrm, ThinkingLevelOff); val != ThinkingLevelOff {
+			t.Errorf("Expected non-reasoning Clamp(off) -> off, got %s", val)
+		}
+	})
+}
