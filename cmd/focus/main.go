@@ -5,7 +5,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -59,6 +61,35 @@ func (cliEventSink) Emit(ev agent.AgentEvent) {
 }
 
 func main() {
+	hasPrint, opts, parseExitCode := parsePrintFlags(os.Args[1:])
+	if hasPrint {
+		if parseExitCode != 0 {
+			printPrintUsage(os.Stderr)
+			os.Exit(parseExitCode)
+		}
+
+		cwd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error getting current working directory: %v\n", err)
+			os.Exit(1)
+		}
+
+		sessionsDir, err := config.SessionsDir()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error getting sessions directory: %v\n", err)
+			os.Exit(1)
+		}
+		mgr := session.NewManager(sessionsDir, nil, nil)
+		appBoundary := app.NewApp(mgr, cwd)
+
+		opts.Stdout = os.Stdout
+		opts.Stderr = os.Stderr
+		opts.Stdin = os.Stdin
+
+		exitCode := app.RunPrint(context.Background(), appBoundary, *opts)
+		os.Exit(exitCode)
+	}
+
 	if len(os.Args) < 2 || os.Args[1] == "tui" {
 		runTUI()
 		os.Exit(0)
@@ -336,6 +367,7 @@ func printUsage() {
 	fmt.Println()
 	fmt.Println("Usage:")
 	fmt.Println("  focus <command> [arguments]")
+	fmt.Println("  focus -p/--print [options] [prompt]")
 	fmt.Println()
 	fmt.Println("Commands:")
 	fmt.Println("  chat      Stream response for a user prompt")
@@ -345,6 +377,75 @@ func printUsage() {
 	fmt.Println("  whoami    Report the authenticated account ID and token status")
 	fmt.Println("  version   Show version information")
 	fmt.Println("  help      Show this help message")
+	fmt.Println()
+	fmt.Println("Print Options:")
+	fmt.Println("  -p, --print           Run in non-interactive print mode")
+	fmt.Println("  --output-format       Output format ('text' or 'json', default 'text')")
+	fmt.Println("  --resume <id>         Resume a specific session by ID")
+	fmt.Println("  --model <name>        Model override")
+	fmt.Println("  --effort <level>      Reasoning effort level override")
+	fmt.Println("  --max-turns <int>     Maximum number of turn steps (default 25)")
+	fmt.Println("  --timeout <duration>  Execution timeout limit (e.g. 5s, 2m)")
+}
+
+func printPrintUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: focus -p/--print [options] [prompt]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Options:")
+	fmt.Fprintln(w, "  -p, --print           Run in non-interactive print mode")
+	fmt.Fprintln(w, "  --output-format       Output format ('text' or 'json', default 'text')")
+	fmt.Fprintln(w, "  --resume <id>         Resume a specific session by ID")
+	fmt.Fprintln(w, "  --model <name>        Model override")
+	fmt.Fprintln(w, "  --effort <level>      Reasoning effort level override")
+	fmt.Fprintln(w, "  --max-turns <int>     Maximum number of turn steps (default 25)")
+	fmt.Fprintln(w, "  --timeout <duration>  Execution timeout limit (e.g. 5s, 2m)")
+}
+
+func parsePrintFlags(args []string) (bool, *app.RunPrintOptions, int) {
+	var hasPrint bool
+	for _, arg := range args {
+		if arg == "-p" || arg == "--print" || strings.HasPrefix(arg, "-p=") || strings.HasPrefix(arg, "--print=") {
+			hasPrint = true
+			break
+		}
+	}
+	if !hasPrint {
+		return false, nil, 0
+	}
+
+	printFlags := flag.NewFlagSet("print", flag.ContinueOnError)
+	pBool := printFlags.Bool("p", false, "")
+	printBool := printFlags.Bool("print", false, "")
+	outputFormat := printFlags.String("output-format", "text", "")
+	resume := printFlags.String("resume", "", "")
+	model := printFlags.String("model", "", "")
+	effort := printFlags.String("effort", "", "")
+	maxTurns := printFlags.Int("max-turns", 25, "")
+	timeout := printFlags.Duration("timeout", 0, "")
+
+	err := printFlags.Parse(args)
+	if err != nil {
+		return true, nil, 2
+	}
+
+	prompt := ""
+	if printFlags.NArg() > 0 {
+		prompt = printFlags.Arg(0)
+	}
+
+	opts := &app.RunPrintOptions{
+		Prompt:       prompt,
+		OutputFormat: *outputFormat,
+		ResumeID:     *resume,
+		Model:        *model,
+		Effort:       *effort,
+		MaxTurns:     *maxTurns,
+		Timeout:      *timeout,
+	}
+	_ = pBool
+	_ = printBool
+
+	return true, opts, 0
 }
 
 func runTUI() {

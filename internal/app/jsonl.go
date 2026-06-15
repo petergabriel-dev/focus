@@ -48,8 +48,9 @@ type JSONLEvent struct {
 
 // JSONLRenderer serializes UIEvents into one JSON object per line.
 type JSONLRenderer struct {
-	w         io.Writer
-	sessionID string
+	w                 io.Writer
+	sessionID         string
+	hasRenderedResult bool
 }
 
 // NewJSONLRenderer creates a new JSONLRenderer.
@@ -122,6 +123,13 @@ func (r *JSONLRenderer) Render(ev UIEvent) error {
 	default:
 		// Ignore unrecognized UIEvents silently
 		return nil
+	}
+
+	if event.Type == "result" {
+		if r.hasRenderedResult {
+			return nil
+		}
+		r.hasRenderedResult = true
 	}
 
 	encoder := json.NewEncoder(r.w)

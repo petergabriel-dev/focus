@@ -7,8 +7,9 @@ import (
 
 // TextRenderer renders UIEvents in user-friendly text format.
 type TextRenderer struct {
-	stdout io.Writer
-	stderr io.Writer
+	stdout            io.Writer
+	stderr            io.Writer
+	hasRenderedResult bool
 }
 
 // NewTextRenderer creates a new TextRenderer.
@@ -43,6 +44,10 @@ func (r *TextRenderer) Render(ev UIEvent) error {
 		return err
 
 	case RunFinishedMsg:
+		if r.hasRenderedResult {
+			return nil
+		}
+		r.hasRenderedResult = true
 		if m.Usage != nil {
 			_, err := fmt.Fprintf(r.stderr, "\nCompleted successfully. Token Usage: Input=%d, Output=%d, Total=%d\n",
 				m.Usage.Input, m.Usage.Output, m.Usage.TotalTokens)
@@ -52,6 +57,10 @@ func (r *TextRenderer) Render(ev UIEvent) error {
 		return err
 
 	case RunErrorMsg:
+		if r.hasRenderedResult {
+			return nil
+		}
+		r.hasRenderedResult = true
 		var errStr string
 		if m.Error != nil {
 			errStr = m.Error.Error()
@@ -62,6 +71,10 @@ func (r *TextRenderer) Render(ev UIEvent) error {
 		return err
 
 	case AbortedMsg:
+		if r.hasRenderedResult {
+			return nil
+		}
+		r.hasRenderedResult = true
 		_, err := fmt.Fprintf(r.stderr, "\nAborted: %s\n", m.Reason)
 		return err
 	}
