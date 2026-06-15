@@ -231,7 +231,7 @@ func (a *App) StartTurn(ctx context.Context, userInput string) (<-chan UIEvent, 
 		err := agRunner.Run(runCtx, activeBranch, userInput, maxTurns)
 		if err != nil {
 			var appEv UIEvent
-			if errors.Is(err, context.Canceled) {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				appEv = AbortedMsg{Reason: err.Error()}
 			} else {
 				appEv = RunErrorMsg{Error: err}
@@ -241,12 +241,21 @@ func (a *App) StartTurn(ctx context.Context, userInput string) (<-chan UIEvent, 
 		}
 
 		var usage *provider.Usage
+		hasStepCapReached := false
 		sink.mu.Lock()
 		if sink.hasUsage {
 			u := sink.accumulatedUsage
 			usage = &u
 		}
+		if sink.stepCapReached {
+			hasStepCapReached = true
+		}
 		sink.mu.Unlock()
+
+		if hasStepCapReached {
+			ch <- AbortedMsg{Reason: "max turns exceeded"}
+			return
+		}
 
 		ch <- RunFinishedMsg{Usage: usage}
 	}()
@@ -261,6 +270,7 @@ type channelEventSink struct {
 	mu               sync.Mutex
 	accumulatedUsage provider.Usage
 	hasUsage         bool
+	stepCapReached   bool
 }
 
 func (s *channelEventSink) Emit(ev agent.AgentEvent) {
@@ -306,6 +316,10 @@ func (s *channelEventSink) Emit(ev agent.AgentEvent) {
 			s.hasUsage = true
 			s.mu.Unlock()
 		}
+	case "step_cap_reached":
+		s.mu.Lock()
+		s.stepCapReached = true
+		s.mu.Unlock()
 	case "error":
 		if msg, ok := ev.Payload.(string); ok {
 			appEv = RunErrorMsg{Error: errors.New(msg)}
