@@ -111,3 +111,19 @@ func Save(creds *Credentials) error {
 
 	return nil
 }
+
+// RequestHeaders returns the HTTP headers required for this credential.
+func (c *Credentials) RequestHeaders() map[string]string {
+	if c == nil {
+		return nil
+	}
+	return map[string]string{
+		"Authorization":      "Bearer " + c.Access,
+		"chatgpt-account-id": c.AccountID,
+	}
+}
+
+// BaseURL returns the custom base URL if any, or empty string.
+func (c *Credentials) BaseURL() string {
+	return ""
+}

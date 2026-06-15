@@ -15,14 +15,43 @@ import (
 	"github.com/petergabriel-dev/focus/internal/auth"
 )
 
+// Auth defines the interface for authentication and base URL resolution.
+type Auth interface {
+	// RequestHeaders returns HTTP headers for authentication.
+	RequestHeaders() map[string]string
+	// BaseURL returns the custom base URL if defined, otherwise empty string.
+	BaseURL() string
+}
+
+// OAuthAdapter wraps *auth.Credentials to implement the Auth interface.
+type OAuthAdapter struct {
+	*auth.Credentials
+}
+
+// RequestHeaders returns the HTTP headers required for OAuth.
+func (a OAuthAdapter) RequestHeaders() map[string]string {
+	if a.Credentials == nil {
+		return nil
+	}
+	return a.Credentials.RequestHeaders()
+}
+
+// BaseURL returns empty string for OAuth (uses default model URL).
+func (a OAuthAdapter) BaseURL() string {
+	if a.Credentials == nil {
+		return ""
+	}
+	return a.Credentials.BaseURL()
+}
+
 // CodexClient interacts with the OpenAI Codex Responses API.
 type CodexClient struct {
-	creds *auth.Credentials
-	http  *http.Client
+	auth Auth
+	http *http.Client
 }
 
 // NewCodexClient creates a new CodexClient.
-func NewCodexClient(creds *auth.Credentials, httpClient *http.Client) *CodexClient {
+func NewCodexClient(auth Auth, httpClient *http.Client) *CodexClient {
 	if httpClient == nil {
 		httpClient = &http.Client{
 			Transport: &http.Transport{
@@ -31,8 +60,8 @@ func NewCodexClient(creds *auth.Credentials, httpClient *http.Client) *CodexClie
 		}
 	}
 	return &CodexClient{
-		creds: creds,
-		http:  httpClient,
+		auth: auth,
+		http: httpClient,
 	}
 }
 
@@ -201,14 +230,19 @@ func (c *CodexClient) BuildRequest(ctx context.Context, req *Request) (*http.Req
 		return nil, fmt.Errorf("marshal request body: %w", err)
 	}
 
-	reqURL := resolveCodexURL(req.Model.BaseURL)
+	baseURL := req.Model.BaseURL
+	if customURL := c.auth.BaseURL(); customURL != "" {
+		baseURL = customURL
+	}
+	reqURL := resolveCodexURL(baseURL)
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", reqURL, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("create http request: %w", err)
 	}
 
-	httpReq.Header.Set("Authorization", "Bearer "+c.creds.Access)
-	httpReq.Header.Set("chatgpt-account-id", c.creds.AccountID)
+	for k, v := range c.auth.RequestHeaders() {
+		httpReq.Header.Set(k, v)
+	}
 	httpReq.Header.Set("originator", "pi")
 	httpReq.Header.Set("User-Agent", fmt.Sprintf("pi (%s 23.0.0; %s)", runtime.GOOS, runtime.GOARCH))
 	httpReq.Header.Set("OpenAI-Beta", "responses=experimental")
