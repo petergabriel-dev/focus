@@ -116,6 +116,23 @@ func RunPrint(ctx context.Context, app *App, opts RunPrintOptions) int {
 		renderer = NewTextRenderer(opts.Stdout, opts.Stderr)
 	}
 
+	if strings.HasPrefix(prompt, "/compact") {
+		instructions := ""
+		parts := strings.Fields(prompt)
+		if len(parts) > 1 {
+			instructions = strings.Join(parts[1:], " ")
+		}
+		err := app.Compact(instructions)
+		if err != nil {
+			fmt.Fprintf(opts.Stderr, "Compaction failed: %v\n", err)
+			return 1
+		}
+		if opts.OutputFormat != "json" {
+			fmt.Fprintln(opts.Stdout, "Session compaction succeeded.")
+		}
+		return 0
+	}
+
 	ch, err := app.StartTurn(runCtx, prompt)
 	if err != nil {
 		if errors.Is(err, auth.ErrNoCredentials) || errors.Is(err, auth.ErrNeedsReLogin) ||

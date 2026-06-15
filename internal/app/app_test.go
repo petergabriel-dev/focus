@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -423,5 +424,102 @@ func TestApp_MaxTurnsAndUsage(t *testing.T) {
 	}
 	if finishedMsg2.Usage != nil {
 		t.Errorf("expected nil usage, got %+v", finishedMsg2.Usage)
+	}
+}
+
+func TestApp_Compact(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "focus-app-compact-test")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	t.Setenv("XDG_CONFIG_HOME", tempDir)
+	setupMockAuth(t, tempDir)
+
+	// Setup settings file with compaction enabled
+	configDir := filepath.Join(tempDir, "focus")
+	if err := os.MkdirAll(configDir, 0755); err != nil {
+		t.Fatalf("failed to create config dir: %v", err)
+	}
+	settingsPath := filepath.Join(configDir, "settings.json")
+	settingsData := `{
+		"compaction": {
+			"enabled": true,
+			"reserveTokens": 1000,
+			"keepRecentTokens": 6
+		}
+	}`
+	if err := os.WriteFile(settingsPath, []byte(settingsData), 0644); err != nil {
+		t.Fatalf("failed to write settings: %v", err)
+	}
+
+	mgr := session.NewManager(filepath.Join(tempDir, "sessions"), nil, nil)
+	sessionID, err := mgr.Create(tempDir, "test-session")
+	if err != nil {
+		t.Fatalf("failed to create session: %v", err)
+	}
+
+	app := NewApp(mgr, tempDir)
+	if err := app.ResumeSession(sessionID); err != nil {
+		t.Fatalf("failed to resume session: %v", err)
+	}
+
+	// Add nodes: user msg -> assistant msg -> user msg -> assistant msg
+	nodes := []agent.Message{
+		{ID: "msg_1", ParentID: "", TurnID: "t1", Role: "user", Content: []agent.ContentPart{{Type: agent.PartText, Text: "User request 1"}}},
+		{ID: "msg_2", ParentID: "msg_1", TurnID: "t1", Role: "assistant", Content: []agent.ContentPart{{Type: agent.PartText, Text: "Assistant response 1"}}},
+		{ID: "msg_3", ParentID: "msg_2", TurnID: "t2", Role: "user", Content: []agent.ContentPart{{Type: agent.PartText, Text: "User request 2"}}},
+		{ID: "msg_4", ParentID: "msg_3", TurnID: "t2", Role: "assistant", Content: []agent.ContentPart{{Type: agent.PartText, Text: "Assistant response 2"}}},
+	}
+	store := app.store
+	for _, n := range nodes {
+		_ = store.AppendNode(n)
+	}
+	_ = store.UpdateHead("main", "msg_4")
+
+	// Set up mock HTTP client for Codex client
+	sseFixture := `data: {"type": "response.created", "response": {"id": "resp_123"}}
+
+data: {"type": "response.output_item.added", "item": {"type": "message"}}
+
+data: {"type": "response.output_text.delta", "delta": "Compact summary of turn 1"}
+
+data: {"type": "response.output_item.done", "item": {"type": "message"}}
+
+data: {"type": "response.completed", "response": {"id": "resp_123", "status": "completed", "usage": {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}}}
+`
+
+	mockHTTP := &http.Client{
+		Transport: &mockRoundTripper{
+			roundTrip: func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+					Body:       io.NopCloser(strings.NewReader(sseFixture)),
+				}, nil
+			},
+		},
+	}
+	app.httpClient = mockHTTP
+
+	// Call Compact
+	err = app.Compact("instructions")
+	if err != nil {
+		t.Fatalf("Compact failed: %v", err)
+	}
+
+	// Verify compaction node was appended
+	rawCtx, err := store.LoadRawBranchContext("main")
+	if err != nil {
+		t.Fatalf("LoadRawBranchContext failed: %v", err)
+	}
+
+	lastNode := rawCtx[len(rawCtx)-1]
+	if lastNode.Role != "compaction" {
+		t.Fatalf("expected last node to be compaction, got: %s", lastNode.Role)
+	}
+	if lastNode.FirstKeptNodeID != "msg_3" {
+		t.Errorf("expected FirstKeptNodeID msg_3, got: %s", lastNode.FirstKeptNodeID)
 	}
 }

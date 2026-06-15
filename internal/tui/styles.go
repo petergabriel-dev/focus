@@ -83,4 +83,12 @@ var (
 
 	styleOverlayItem = lipgloss.NewStyle().
 				Foreground(colorLightGray)
+
+	styleSystemHeader = lipgloss.NewStyle().
+				Foreground(colorPurple).
+				Bold(true)
+
+	styleSystemText = lipgloss.NewStyle().
+				Foreground(colorGray).
+				Italic(true)
 )

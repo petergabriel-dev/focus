@@ -349,6 +349,81 @@ func main() {
 			fmt.Printf("%s\t%s\t%s\t%s\n", s.ID, s.Name, s.WorkingDir, s.UpdatedAt.Format(time.RFC3339))
 		}
 
+	case "compact":
+		compactCmd := flag.NewFlagSet("compact", flag.ExitOnError)
+		resumeID := compactCmd.String("resume", "", "Session ID to compact")
+		_ = compactCmd.Parse(os.Args[2:])
+
+		args := compactCmd.Args()
+		instructions := ""
+		if len(args) > 0 {
+			instructions = strings.Join(args, " ")
+		}
+
+		ctx := context.Background()
+		_, err := auth.EnsureValid(ctx)
+		if err != nil {
+			if errors.Is(err, auth.ErrNoCredentials) {
+				fmt.Fprintln(os.Stderr, "Not logged in. Please run 'focus login' to authenticate.")
+				os.Exit(1)
+			}
+			if errors.Is(err, auth.ErrNeedsReLogin) {
+				fmt.Fprintln(os.Stderr, "Session expired or invalid. Please run 'focus login' to re-authenticate.")
+				os.Exit(1)
+			}
+			fmt.Fprintf(os.Stderr, "Error checking authentication status: %v\n", err)
+			os.Exit(1)
+		}
+
+		sessionsDir, err := config.SessionsDir()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error getting sessions directory: %v\n", err)
+			os.Exit(1)
+		}
+		mgr := session.NewManager(sessionsDir, nil, nil)
+
+		cwd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error getting current working directory: %v\n", err)
+			os.Exit(1)
+		}
+
+		var sessionID string
+		if *resumeID != "" {
+			sessionID = *resumeID
+		} else {
+			list, err := mgr.List()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error listing sessions: %v\n", err)
+				os.Exit(1)
+			}
+			var latest session.IndexSession
+			for _, s := range list {
+				if s.WorkingDir == cwd {
+					if latest.ID == "" || s.UpdatedAt.After(latest.UpdatedAt) {
+						latest = s
+					}
+				}
+			}
+			if latest.ID == "" {
+				fmt.Fprintln(os.Stderr, "Error: no existing session found for the current directory to compact.")
+				os.Exit(1)
+			}
+			sessionID = latest.ID
+		}
+
+		appBoundary := app.NewApp(mgr, cwd)
+		if err := appBoundary.ResumeSession(sessionID); err != nil {
+			fmt.Fprintf(os.Stderr, "Error resuming session %q: %v\n", sessionID, err)
+			os.Exit(1)
+		}
+
+		if err := appBoundary.Compact(instructions); err != nil {
+			fmt.Fprintf(os.Stderr, "Compaction failed: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("Session compaction succeeded.")
+
 	case "version", "-version", "--version":
 		fmt.Println("focus v0.1.0")
 
@@ -373,6 +448,7 @@ func printUsage() {
 	fmt.Println("  chat      Stream response for a user prompt")
 	fmt.Println("  agent     Run a multi-turn agent loop for a user prompt")
 	fmt.Println("  session   Manage focus agent sessions")
+	fmt.Println("  compact   Compact the history of the active session")
 	fmt.Println("  login     Authenticate with OpenAI Codex (browser flow)")
 	fmt.Println("  whoami    Report the authenticated account ID and token status")
 	fmt.Println("  version   Show version information")

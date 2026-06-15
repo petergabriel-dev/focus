@@ -2,11 +2,16 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"net/http"
 	"sync"
+	"time"
 
 	"github.com/petergabriel-dev/focus/internal/agent"
 	"github.com/petergabriel-dev/focus/internal/auth"
+	"github.com/petergabriel-dev/focus/internal/config"
 	"github.com/petergabriel-dev/focus/internal/provider"
 	"github.com/petergabriel-dev/focus/internal/session"
 	"github.com/petergabriel-dev/focus/internal/tools"
@@ -79,6 +84,7 @@ type App struct {
 	cancelFunc   context.CancelFunc
 	newAgentFunc func(prov any, reg any, store agent.SessionStore, prompt agent.SystemPromptSource, sink agent.EventSink) agentRunner
 	maxTurns     int
+	httpClient   *http.Client
 }
 
 // NewApp creates a new App boundary instance.
@@ -431,4 +437,43 @@ func (a *App) SwitchBranch(branchName string) error {
 		return errors.New("no active session")
 	}
 	return store.SwitchBranch(branchName)
+}
+
+// Compact manually triggers a compaction of the active branch's history with the given custom instructions.
+func (a *App) Compact(instructions string) error {
+	a.mu.Lock()
+	store := a.store
+	activeModel := a.activeModel
+	httpClient := a.httpClient
+	a.mu.Unlock()
+
+	if store == nil {
+		return errors.New("no active session")
+	}
+
+	ctx := context.Background()
+	creds, err := auth.EnsureValid(ctx)
+	if err != nil {
+		return err
+	}
+
+	client := provider.NewCodexClient(creds, httpClient)
+
+	settings, err := config.LoadSettings()
+	if err != nil {
+		return err
+	}
+
+	branchID := store.ActiveBranchID()
+	if branchID == "" {
+		branchID = "main"
+	}
+
+	idGen := func() string {
+		bytes := make([]byte, 16)
+		_, _ = rand.Read(bytes)
+		return hex.EncodeToString(bytes)
+	}
+
+	return agent.Compact(ctx, client, store, branchID, settings.Compaction, activeModel, instructions, idGen, time.Now)
 }

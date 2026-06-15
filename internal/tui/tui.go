@@ -19,6 +19,10 @@ import (
 // Msg wrapper for when the channel is closed.
 type channelClosedMsg struct{}
 
+type compactFinishedMsg struct {
+	err error
+}
+
 // Model representing the TUI state.
 type Model struct {
 	app               *app.App
@@ -164,6 +168,14 @@ func (m *Model) loadHistory() {
 					}
 				}
 			}
+		} else if msg.Role == "system" {
+			var text string
+			for _, part := range msg.Content {
+				if part.Type == agent.PartText {
+					text += part.Text
+				}
+			}
+			items = append(items, transcriptItem{role: "system", text: text})
 		}
 	}
 	m.transcript = items
@@ -177,6 +189,11 @@ func (m *Model) updateViewportContent() {
 			sb.WriteString(styleUserHeader.Render("● You"))
 			sb.WriteString("\n")
 			sb.WriteString(styleUserText.Render(item.text))
+			sb.WriteString("\n\n")
+		} else if item.role == "system" {
+			sb.WriteString(styleSystemHeader.Render("⚙ System"))
+			sb.WriteString("\n")
+			sb.WriteString(styleSystemText.Render(item.text))
 			sb.WriteString("\n\n")
 		} else if item.role == "assistant" {
 			sb.WriteString(styleAsstHeader.Render("● Focus"))
@@ -548,6 +565,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 								m.loadHistory()
 								return m, nil
 
+							case "/compact":
+								instructions := ""
+								if len(parts) > 1 {
+									instructions = strings.Join(parts[1:], " ")
+								}
+								m.status = "thinking"
+								return m, func() tea.Msg {
+									err := m.app.Compact(instructions)
+									return compactFinishedMsg{err: err}
+								}
+
 							default:
 								m.status = "error"
 								m.errorMessage = fmt.Sprintf("unknown command: %s", cmdName)
@@ -665,6 +693,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case channelClosedMsg:
 		m.status = "idle"
 		m.eventChan = nil
+
+	case compactFinishedMsg:
+		if msg.err != nil {
+			m.status = "error"
+			m.errorMessage = fmt.Sprintf("Compaction failed: %v", msg.err)
+		} else {
+			m.status = "idle"
+			m.loadHistory()
+		}
 	}
 
 	// Route events to components when appropriate

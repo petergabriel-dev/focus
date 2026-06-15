@@ -447,6 +447,35 @@ func TestTUI_SlashCommands(t *testing.T) {
 	if updatedModel.activeOverlay != overlayNone {
 		t.Error("expected overlay to close after selection")
 	}
+
+	// 6. Test /compact command TUI state transition
+	updatedModel.textarea.SetValue("/compact focus on details")
+	newModel, cmd = updatedModel.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updatedModel = newModel.(Model)
+
+	if updatedModel.status != "thinking" {
+		t.Errorf("expected status to be 'thinking' during compaction, got %q", updatedModel.status)
+	}
+	if cmd == nil {
+		t.Error("expected non-nil cmd for /compact")
+	}
+
+	// Test compactFinishedMsg handling (success case)
+	newModel, _ = updatedModel.Update(compactFinishedMsg{err: nil})
+	updatedModel = newModel.(Model)
+	if updatedModel.status != "idle" {
+		t.Errorf("expected status to revert to 'idle' on successful compaction, got %q", updatedModel.status)
+	}
+
+	// Test compactFinishedMsg handling (error case)
+	newModel, _ = updatedModel.Update(compactFinishedMsg{err: errors.New("mock error")})
+	updatedModel = newModel.(Model)
+	if updatedModel.status != "error" {
+		t.Errorf("expected status to be 'error' on failed compaction, got %q", updatedModel.status)
+	}
+	if !strings.Contains(updatedModel.errorMessage, "mock error") {
+		t.Errorf("expected error message to contain 'mock error', got %q", updatedModel.errorMessage)
+	}
 }
 
 func TestTUI_ModelSelector(t *testing.T) {
