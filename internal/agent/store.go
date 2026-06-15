@@ -9,6 +9,7 @@ import (
 type SessionStore interface {
 	AppendNode(node Message) error
 	LoadBranchContext(branchID string) ([]Message, error)
+	LoadRawBranchContext(branchID string) ([]Message, error)
 	UpdateHead(branchID string, nodeID string) error
 }
 
@@ -127,4 +128,26 @@ func (s *MemorySessionStore) LoadBranchContext(branchID string) ([]Message, erro
 		currID = node.ParentID
 	}
 	return applyCompaction(context), nil
+}
+
+func (s *MemorySessionStore) LoadRawBranchContext(branchID string) ([]Message, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	headID, ok := s.branches[branchID]
+	if !ok {
+		return nil, nil
+	}
+
+	var context []Message
+	currID := headID
+	for currID != "" {
+		node, ok := s.nodes[currID]
+		if !ok {
+			break
+		}
+		context = append([]Message{node}, context...)
+		currID = node.ParentID
+	}
+	return context, nil
 }

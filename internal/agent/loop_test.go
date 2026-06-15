@@ -506,6 +506,10 @@ func (f *failingStore) LoadBranchContext(branchID string) ([]Message, error) {
 	return nil, nil
 }
 
+func (f *failingStore) LoadRawBranchContext(branchID string) ([]Message, error) {
+	return nil, nil
+}
+
 func (f *failingStore) UpdateHead(branchID string, nodeID string) error {
 	return nil
 }

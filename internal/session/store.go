@@ -475,6 +475,34 @@ func (s *Store) LoadBranchContext(branchID string) ([]agent.Message, error) {
 	return applyCompaction(context), nil
 }
 
+func (s *Store) LoadRawBranchContext(branchID string) ([]agent.Message, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	var startID string
+	if branchID == s.session.ActiveBranchID {
+		startID = s.session.ActiveNodeID
+	} else {
+		b, ok := s.branches.Branches[branchID]
+		if !ok {
+			return nil, nil
+		}
+		startID = b.HeadNodeID
+	}
+
+	var context []agent.Message
+	currID := startID
+	for currID != "" {
+		node, ok := s.nodes[currID]
+		if !ok {
+			break
+		}
+		context = append([]agent.Message{node}, context...)
+		currID = node.ParentID
+	}
+	return context, nil
+}
+
 func (s *Store) BranchAt(nodeID string, branchID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
