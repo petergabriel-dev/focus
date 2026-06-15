@@ -424,6 +424,134 @@ func main() {
 		}
 		fmt.Println("Session compaction succeeded.")
 
+	case "auth":
+		authCmd := flag.NewFlagSet("auth", flag.ExitOnError)
+		_ = authCmd.Parse(os.Args[2:])
+		args := authCmd.Args()
+		if len(args) < 1 {
+			printAuthUsage()
+			os.Exit(1)
+		}
+
+		subcmd := args[0]
+		switch subcmd {
+		case "add-key":
+			addKeyCmd := flag.NewFlagSet("add-key", flag.ExitOnError)
+			providerFlag := addKeyCmd.String("provider", "openai", "API key provider")
+			nameFlag := addKeyCmd.String("name", "", "API key label/name (required)")
+			modelFlag := addKeyCmd.String("model", "", "Default model ID for fallback")
+			_ = addKeyCmd.Parse(args[1:])
+
+			if *nameFlag == "" {
+				fmt.Fprintln(os.Stderr, "Error: --name is required")
+				fmt.Fprintln(os.Stderr, "Usage: focus auth add-key --provider <p> --name <label> [--model <id>] [key-value]")
+				os.Exit(1)
+			}
+
+			keyVal := ""
+			if addKeyCmd.NArg() > 0 {
+				keyVal = addKeyCmd.Arg(0)
+			} else {
+				stat, _ := os.Stdin.Stat()
+				if (stat.Mode() & os.ModeCharDevice) == 0 {
+					data, err := io.ReadAll(os.Stdin)
+					if err == nil {
+						keyVal = strings.TrimSpace(string(data))
+					}
+				} else {
+					fmt.Print("Enter API key: ")
+					fmt.Scanln(&keyVal)
+					keyVal = strings.TrimSpace(keyVal)
+				}
+			}
+
+			if keyVal == "" {
+				fmt.Fprintln(os.Stderr, "Error: API key value cannot be empty")
+				os.Exit(1)
+			}
+
+			newKey := &auth.APIKey{
+				Label:        *nameFlag,
+				Key:          keyVal,
+				Provider:     *providerFlag,
+				DefaultModel: *modelFlag,
+			}
+
+			if err := auth.AddKey(newKey); err != nil {
+				fmt.Fprintf(os.Stderr, "Error adding key: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Printf("API key %q added successfully.\n", *nameFlag)
+
+		case "list":
+			listCmd := flag.NewFlagSet("list", flag.ExitOnError)
+			_ = listCmd.Parse(args[1:])
+
+			fmt.Println("OAuth Status:")
+			creds, err := auth.Load()
+			if err != nil {
+				if errors.Is(err, auth.ErrNoCredentials) {
+					fmt.Println("  Status: Not authenticated")
+				} else {
+					fmt.Printf("  Status: Error checking status: %v\n", err)
+				}
+			} else {
+				statusStr := "Valid"
+				if creds.IsExpired(time.Now()) {
+					statusStr = "Expired (will refresh on next API call)"
+				}
+				fmt.Printf("  Status: Authenticated (Account: %s, Status: %s)\n", creds.AccountID, statusStr)
+			}
+			fmt.Println()
+
+			fmt.Println("API Keys:")
+			keys, err := auth.ListKeys()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error listing keys: %v\n", err)
+				os.Exit(1)
+			}
+
+			if len(keys) == 0 {
+				fmt.Println("  No API keys registered.")
+			} else {
+				for _, k := range keys {
+					masked := "****"
+					if len(k.Key) > 8 {
+						masked = k.Key[:4] + "..." + k.Key[len(k.Key)-4:]
+					}
+					defaultModel := k.DefaultModel
+					if defaultModel == "" {
+						defaultModel = "(none)"
+					}
+					fmt.Printf("  Label: %s\n", k.Label)
+					fmt.Printf("    Provider:      %s\n", k.Provider)
+					fmt.Printf("    Default Model: %s\n", defaultModel)
+					fmt.Printf("    Key:           %s\n", masked)
+					fmt.Println()
+				}
+			}
+
+		case "remove-key":
+			removeCmd := flag.NewFlagSet("remove-key", flag.ExitOnError)
+			_ = removeCmd.Parse(args[1:])
+			removeArgs := removeCmd.Args()
+			if len(removeArgs) < 1 {
+				fmt.Fprintln(os.Stderr, "Error: label is required")
+				fmt.Fprintln(os.Stderr, "Usage: focus auth remove-key <label>")
+				os.Exit(1)
+			}
+			label := removeArgs[0]
+			if err := auth.RemoveKey(label); err != nil {
+				fmt.Fprintf(os.Stderr, "Error removing key: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Printf("API key %q removed successfully.\n", label)
+
+		default:
+			printAuthUsage()
+			os.Exit(1)
+		}
+
 	case "version", "-version", "--version":
 		fmt.Println("focus v0.1.0")
 
@@ -451,6 +579,7 @@ func printUsage() {
 	fmt.Println("  compact   Compact the history of the active session")
 	fmt.Println("  login     Authenticate with OpenAI Codex (browser flow)")
 	fmt.Println("  whoami    Report the authenticated account ID and token status")
+	fmt.Println("  auth      Manage API keys for fallback authentication")
 	fmt.Println("  version   Show version information")
 	fmt.Println("  help      Show this help message")
 	fmt.Println()
@@ -462,6 +591,17 @@ func printUsage() {
 	fmt.Println("  --effort <level>      Reasoning effort level override")
 	fmt.Println("  --max-turns <int>     Maximum number of turn steps (default 25)")
 	fmt.Println("  --timeout <duration>  Execution timeout limit (e.g. 5s, 2m)")
+}
+
+func printAuthUsage() {
+	fmt.Println("Usage: focus auth <command> [arguments]")
+	fmt.Println()
+	fmt.Println("Commands:")
+	fmt.Println("  add-key      Add a labeled API key")
+	fmt.Println("               Usage: focus auth add-key --provider <p> --name <label> [--model <id>] [key-value]")
+	fmt.Println("  list         List all registered and ephemeral API keys, along with OAuth status")
+	fmt.Println("  remove-key   Remove a registered API key by label")
+	fmt.Println("               Usage: focus auth remove-key <label>")
 }
 
 func printPrintUsage(w io.Writer) {
