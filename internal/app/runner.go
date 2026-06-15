@@ -122,11 +122,14 @@ func RunPrint(ctx context.Context, app *App, opts RunPrintOptions) int {
 		if len(parts) > 1 {
 			instructions = strings.Join(parts[1:], " ")
 		}
+		_ = renderer.Render(CompactionMsg{Status: "start", Message: "Manual compaction started"})
 		err := app.Compact(instructions)
 		if err != nil {
+			_ = renderer.Render(CompactionMsg{Status: "error", Message: err.Error()})
 			fmt.Fprintf(opts.Stderr, "Compaction failed: %v\n", err)
 			return 1
 		}
+		_ = renderer.Render(CompactionMsg{Status: "success", Message: "Manual compaction succeeded"})
 		if opts.OutputFormat != "json" {
 			fmt.Fprintln(opts.Stdout, "Session compaction succeeded.")
 		}

@@ -120,6 +120,11 @@ func (r *JSONLRenderer) Render(ev UIEvent) error {
 		event.Status = "aborted"
 		event.Message = m.Reason
 
+	case CompactionMsg:
+		event.Type = "compaction"
+		event.Status = m.Status
+		event.Message = m.Message
+
 	default:
 		// Ignore unrecognized UIEvents silently
 		return nil

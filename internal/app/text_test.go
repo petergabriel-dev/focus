@@ -59,6 +59,18 @@ func TestTextRenderer_Render(t *testing.T) {
 			expectStdout:  "",
 			containStderr: "Aborted: timeout limit reached",
 		},
+		{
+			name:          "compaction start only to stderr",
+			event:         CompactionMsg{Status: "start", Message: "compaction started"},
+			expectStdout:  "",
+			containStderr: "⚙ compaction started",
+		},
+		{
+			name:          "compaction success only to stderr",
+			event:         CompactionMsg{Status: "success", Message: "compaction complete"},
+			expectStdout:  "",
+			containStderr: "✔ compaction complete",
+		},
 	}
 
 	for _, tt := range tests {

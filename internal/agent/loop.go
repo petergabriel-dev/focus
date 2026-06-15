@@ -136,6 +136,7 @@ func (a *Agent) Run(ctx context.Context, branchID string, userInput string, maxT
 
 		limit := a.Model.ContextWindow - settings.Compaction.ReserveTokens
 		if totalTokens > limit {
+			a.sink.Emit(AgentEvent{Type: "compaction_start"})
 			clock := a.clock
 			if clock == nil {
 				clock = time.Now
@@ -146,8 +147,10 @@ func (a *Agent) Run(ctx context.Context, branchID string, userInput string, maxT
 			}
 			compactionErr := Compact(ctx, a.provider, a.store, branchID, settings.Compaction, a.Model, "Auto-compaction of history", idGen, clock)
 			if compactionErr != nil {
+				a.sink.Emit(AgentEvent{Type: "compaction_error", Payload: compactionErr.Error()})
 				return fmt.Errorf("auto-compaction failed: %w", compactionErr)
 			}
+			a.sink.Emit(AgentEvent{Type: "compaction_success"})
 
 			// Reload branch context after compaction
 			contextMessages, err = a.store.LoadBranchContext(branchID)

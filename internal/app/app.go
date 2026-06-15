@@ -68,6 +68,13 @@ type AbortedMsg struct {
 
 func (AbortedMsg) isUIEvent() {}
 
+type CompactionMsg struct {
+	Status  string // "start", "success", "error"
+	Message string
+}
+
+func (CompactionMsg) isUIEvent() {}
+
 // agentRunner supports mocking the agent in unit tests.
 type agentRunner interface {
 	Run(ctx context.Context, branchID string, userInput string, maxTurnSteps int) error
@@ -333,6 +340,16 @@ func (s *channelEventSink) Emit(ev agent.AgentEvent) {
 	case "aborted":
 		if msg, ok := ev.Payload.(string); ok {
 			appEv = AbortedMsg{Reason: msg}
+		}
+	case "compaction_start":
+		appEv = CompactionMsg{Status: "start", Message: "Session auto-compaction started"}
+	case "compaction_success":
+		appEv = CompactionMsg{Status: "success", Message: "Session auto-compaction succeeded"}
+	case "compaction_error":
+		if msg, ok := ev.Payload.(string); ok {
+			appEv = CompactionMsg{Status: "error", Message: msg}
+		} else {
+			appEv = CompactionMsg{Status: "error", Message: "auto-compaction failed"}
 		}
 	}
 

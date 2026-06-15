@@ -77,6 +77,18 @@ func (r *TextRenderer) Render(ev UIEvent) error {
 		r.hasRenderedResult = true
 		_, err := fmt.Fprintf(r.stderr, "\nAborted: %s\n", m.Reason)
 		return err
+
+	case CompactionMsg:
+		var prefix string
+		if m.Status == "start" {
+			prefix = "⚙"
+		} else if m.Status == "success" {
+			prefix = "✔"
+		} else {
+			prefix = "❌"
+		}
+		_, err := fmt.Fprintf(r.stderr, "%s %s\n", prefix, m.Message)
+		return err
 	}
 
 	return nil

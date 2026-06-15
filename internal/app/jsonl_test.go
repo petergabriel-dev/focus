@@ -119,6 +119,19 @@ func TestJSONLRenderer_Render(t *testing.T) {
 				}
 			},
 		},
+		{
+			name:         "compaction event",
+			event:        CompactionMsg{Status: "success", Message: "compaction complete"},
+			expectedType: "compaction",
+			verify: func(t *testing.T, decoded JSONLEvent) {
+				if decoded.Status != "success" {
+					t.Errorf("expected status 'success', got %q", decoded.Status)
+				}
+				if decoded.Message != "compaction complete" {
+					t.Errorf("expected message 'compaction complete', got %q", decoded.Message)
+				}
+			},
+		},
 	}
 
 	for _, tt := range tests {
