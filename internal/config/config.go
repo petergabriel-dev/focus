@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -96,4 +97,94 @@ func SessionPath(sessionID string, parts ...string) (string, error) {
 	}
 	allParts := append([]string{sessionsDir, sessionID}, parts...)
 	return filepath.Join(allParts...), nil
+}
+
+// CompactionSettings holds the settings for session compaction.
+type CompactionSettings struct {
+	Enabled          bool `json:"enabled"`
+	ReserveTokens    int  `json:"reserveTokens"`
+	KeepRecentTokens int  `json:"keepRecentTokens"`
+}
+
+// Settings holds the global Focus configuration settings.
+type Settings struct {
+	Compaction CompactionSettings `json:"compaction"`
+}
+
+// SettingsPath returns the path to the global settings file within the config root.
+func SettingsPath() (string, error) {
+	dir, err := Dir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "settings.json"), nil
+}
+
+// LoadSettings loads the settings from the global settings path, or returns default settings if it does not exist.
+func LoadSettings() (*Settings, error) {
+	path, err := SettingsPath()
+	if err != nil {
+		return nil, err
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return &Settings{
+				Compaction: CompactionSettings{
+					Enabled:          true,
+					ReserveTokens:    16384,
+					KeepRecentTokens: 20000,
+				},
+			}, nil
+		}
+		return nil, err
+	}
+
+	var s Settings
+	if err := json.Unmarshal(data, &s); err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+// Save writes the settings atomically to the global settings file path with 0600 permissions.
+func (s *Settings) Save() error {
+	path, err := SettingsPath()
+	if err != nil {
+		return err
+	}
+
+	dir := filepath.Dir(path)
+	tmpFile, err := os.CreateTemp(dir, "atomic-settings-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmpFile.Name()
+	defer func() {
+		if _, err := os.Stat(tmpPath); err == nil {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err := tmpFile.Chmod(0600); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+
+	encoder := json.NewEncoder(tmpFile)
+	if err := encoder.Encode(s); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		return err
+	}
+
+	return os.Rename(tmpPath, path)
 }

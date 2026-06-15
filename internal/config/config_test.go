@@ -111,3 +111,76 @@ func TestSessionsDirAndSessionPath(t *testing.T) {
 		t.Errorf("expected session.json path to be %q, got %q", expectedJSONPath, sessionJSONPath)
 	}
 }
+
+func TestSettings(t *testing.T) {
+	// Create a temporary directory for testing
+	tempDir, err := os.MkdirTemp("", "focus-settings-test")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	// Override HOME and XDG_CONFIG_HOME
+	origHome := os.Getenv("HOME")
+	origXdg := os.Getenv("XDG_CONFIG_HOME")
+	defer func() {
+		os.Setenv("HOME", origHome)
+		os.Setenv("XDG_CONFIG_HOME", origXdg)
+	}()
+
+	os.Setenv("HOME", "")
+	os.Setenv("XDG_CONFIG_HOME", tempDir)
+
+	// 1. Loading when file is missing -> returns defaults
+	s, err := LoadSettings()
+	if err != nil {
+		t.Fatalf("LoadSettings failed on missing file: %v", err)
+	}
+	if !s.Compaction.Enabled {
+		t.Errorf("expected compaction.enabled default to be true")
+	}
+	if s.Compaction.ReserveTokens != 16384 {
+		t.Errorf("expected compaction.reserveTokens default to be 16384, got %d", s.Compaction.ReserveTokens)
+	}
+	if s.Compaction.KeepRecentTokens != 20000 {
+		t.Errorf("expected compaction.keepRecentTokens default to be 20000, got %d", s.Compaction.KeepRecentTokens)
+	}
+
+	// 2. Modify, save, and reload -> should round-trip
+	s.Compaction.Enabled = false
+	s.Compaction.ReserveTokens = 5000
+	s.Compaction.KeepRecentTokens = 15000
+
+	if err := s.Save(); err != nil {
+		t.Fatalf("Settings.Save failed: %v", err)
+	}
+
+	// Verify file permissions
+	path, err := SettingsPath()
+	if err != nil {
+		t.Fatalf("SettingsPath failed: %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("failed to stat settings.json: %v", err)
+	}
+	mode := info.Mode().Perm()
+	if mode != 0600 {
+		t.Errorf("expected settings.json file mode 0600, got %o", mode)
+	}
+
+	// Reload
+	reloaded, err := LoadSettings()
+	if err != nil {
+		t.Fatalf("LoadSettings failed on saved file: %v", err)
+	}
+	if reloaded.Compaction.Enabled {
+		t.Errorf("expected loaded compaction.enabled to be false")
+	}
+	if reloaded.Compaction.ReserveTokens != 5000 {
+		t.Errorf("expected loaded compaction.reserveTokens to be 5000, got %d", reloaded.Compaction.ReserveTokens)
+	}
+	if reloaded.Compaction.KeepRecentTokens != 15000 {
+		t.Errorf("expected loaded compaction.keepRecentTokens to be 15000, got %d", reloaded.Compaction.KeepRecentTokens)
+	}
+}
