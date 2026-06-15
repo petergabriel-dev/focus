@@ -318,3 +318,110 @@ data: {"type": "response.completed", "response": {"id": "resp_1", "status": "com
 		t.Errorf("expected captured effort to be 'high', got %q", capturedEffort)
 	}
 }
+
+type customRunner struct {
+	sink            agent.EventSink
+	capturedTurns   int
+	emitDonePayload any
+}
+
+func (c *customRunner) Run(ctx context.Context, branchID string, userInput string, maxTurnSteps int) error {
+	c.capturedTurns = maxTurnSteps
+	if c.emitDonePayload != nil {
+		c.sink.Emit(agent.AgentEvent{Type: "assistant_stream_done", Payload: c.emitDonePayload})
+	}
+	return nil
+}
+
+func TestApp_MaxTurnsAndUsage(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "focus-app-turns-usage-test")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	setupMockAuth(t, tempDir)
+
+	mgr := session.NewManager(filepath.Join(tempDir, "sessions"), nil, nil)
+	sessionID, _ := mgr.Create(tempDir, "test-session")
+	app := NewApp(mgr, tempDir)
+	_ = app.ResumeSession(sessionID)
+
+	// Verify default max-turns
+	if app.MaxTurns() != 25 {
+		t.Errorf("expected default maxTurns 25, got %d", app.MaxTurns())
+	}
+
+	// Set custom max-turns
+	app.SetMaxTurns(10)
+	if app.MaxTurns() != 10 {
+		t.Errorf("expected maxTurns 10, got %d", app.MaxTurns())
+	}
+
+	runner := &customRunner{}
+	app.newAgentFunc = func(prov any, reg any, store agent.SessionStore, prompt agent.SystemPromptSource, sink agent.EventSink) agentRunner {
+		runner.sink = sink
+		return runner
+	}
+
+	// Test 1: usage available
+	runner.emitDonePayload = agent.Message{
+		Usage: provider.Usage{
+			Input:       10,
+			Output:      20,
+			TotalTokens: 30,
+		},
+	}
+
+	ch, err := app.StartTurn(context.Background(), "test prompt")
+	if err != nil {
+		t.Fatalf("StartTurn failed: %v", err)
+	}
+	var events []UIEvent
+	for ev := range ch {
+		events = append(events, ev)
+	}
+	if runner.capturedTurns != 10 {
+		t.Errorf("expected captured max turns to be 10, got %d", runner.capturedTurns)
+	}
+	if len(events) == 0 {
+		t.Fatalf("expected events, got 0")
+	}
+	lastEvent := events[len(events)-1]
+	finishedMsg, ok := lastEvent.(RunFinishedMsg)
+	if !ok {
+		t.Fatalf("expected RunFinishedMsg, got %+v", lastEvent)
+	}
+	if finishedMsg.Usage == nil {
+		t.Fatalf("expected non-nil usage")
+	}
+	if finishedMsg.Usage.Input != 10 || finishedMsg.Usage.Output != 20 || finishedMsg.Usage.TotalTokens != 30 {
+		t.Errorf("unexpected usage: %+v", finishedMsg.Usage)
+	}
+
+	// Test 2: usage not available
+	runner2 := &customRunner{}
+	app.newAgentFunc = func(prov any, reg any, store agent.SessionStore, prompt agent.SystemPromptSource, sink agent.EventSink) agentRunner {
+		runner2.sink = sink
+		return runner2
+	}
+
+	ch2, err := app.StartTurn(context.Background(), "test prompt")
+	if err != nil {
+		t.Fatalf("StartTurn failed: %v", err)
+	}
+	var events2 []UIEvent
+	for ev := range ch2 {
+		events2 = append(events2, ev)
+	}
+	if len(events2) == 0 {
+		t.Fatalf("expected events2, got 0")
+	}
+	finishedMsg2, ok := events2[len(events2)-1].(RunFinishedMsg)
+	if !ok {
+		t.Fatalf("expected RunFinishedMsg, got %+v", events2[len(events2)-1])
+	}
+	if finishedMsg2.Usage != nil {
+		t.Errorf("expected nil usage, got %+v", finishedMsg2.Usage)
+	}
+}

@@ -45,7 +45,9 @@ type ToolResultMsg struct {
 
 func (ToolResultMsg) isUIEvent() {}
 
-type RunFinishedMsg struct{}
+type RunFinishedMsg struct {
+	Usage *provider.Usage
+}
 
 func (RunFinishedMsg) isUIEvent() {}
 
@@ -76,6 +78,7 @@ type App struct {
 	activeEffort provider.ThinkingLevel
 	cancelFunc   context.CancelFunc
 	newAgentFunc func(prov any, reg any, store agent.SessionStore, prompt agent.SystemPromptSource, sink agent.EventSink) agentRunner
+	maxTurns     int
 }
 
 // NewApp creates a new App boundary instance.
@@ -85,6 +88,7 @@ func NewApp(sessMgr *session.Manager, workingDir string) *App {
 		workingDir:   workingDir,
 		activeModel:  provider.DefaultModel(),
 		activeEffort: provider.ThinkingLevelMedium,
+		maxTurns:     25,
 	}
 }
 
@@ -131,6 +135,20 @@ func (a *App) SetActiveEffort(level provider.ThinkingLevel) {
 	if a.store != nil {
 		_ = a.store.SetReasoningEffort(string(clamped))
 	}
+}
+
+// MaxTurns returns the configured maximum turns per run.
+func (a *App) MaxTurns() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.maxTurns
+}
+
+// SetMaxTurns sets the configured maximum turns per run.
+func (a *App) SetMaxTurns(turns int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.maxTurns = turns
 }
 
 // Cancel terminates any in-flight agent run turn context.
@@ -209,7 +227,8 @@ func (a *App) StartTurn(ctx context.Context, userInput string) (<-chan UIEvent, 
 			a.mu.Unlock()
 		}()
 
-		err := agRunner.Run(runCtx, activeBranch, userInput, 25)
+		maxTurns := a.MaxTurns()
+		err := agRunner.Run(runCtx, activeBranch, userInput, maxTurns)
 		if err != nil {
 			var appEv UIEvent
 			if errors.Is(err, context.Canceled) {
@@ -221,7 +240,15 @@ func (a *App) StartTurn(ctx context.Context, userInput string) (<-chan UIEvent, 
 			return
 		}
 
-		ch <- RunFinishedMsg{}
+		var usage *provider.Usage
+		sink.mu.Lock()
+		if sink.hasUsage {
+			u := sink.accumulatedUsage
+			usage = &u
+		}
+		sink.mu.Unlock()
+
+		ch <- RunFinishedMsg{Usage: usage}
 	}()
 
 	return ch, nil
@@ -229,8 +256,11 @@ func (a *App) StartTurn(ctx context.Context, userInput string) (<-chan UIEvent, 
 
 // channelEventSink bridges agent loop internal events to the public UIEvent channel.
 type channelEventSink struct {
-	ctx context.Context
-	ch  chan<- UIEvent
+	ctx              context.Context
+	ch               chan<- UIEvent
+	mu               sync.Mutex
+	accumulatedUsage provider.Usage
+	hasUsage         bool
 }
 
 func (s *channelEventSink) Emit(ev agent.AgentEvent) {
@@ -256,6 +286,25 @@ func (s *channelEventSink) Emit(ev agent.AgentEvent) {
 				Content: tr.Content,
 				IsError: tr.IsError,
 			}
+		}
+	case "assistant_stream_done":
+		var msg agent.Message
+		var ok bool
+		if msg, ok = ev.Payload.(agent.Message); !ok {
+			var msgPtr *agent.Message
+			if msgPtr, ok = ev.Payload.(*agent.Message); ok && msgPtr != nil {
+				msg = *msgPtr
+			}
+		}
+		if ok {
+			s.mu.Lock()
+			s.accumulatedUsage.Input += msg.Usage.Input
+			s.accumulatedUsage.Output += msg.Usage.Output
+			s.accumulatedUsage.CacheRead += msg.Usage.CacheRead
+			s.accumulatedUsage.CacheWrite += msg.Usage.CacheWrite
+			s.accumulatedUsage.TotalTokens += msg.Usage.TotalTokens
+			s.hasUsage = true
+			s.mu.Unlock()
 		}
 	case "error":
 		if msg, ok := ev.Payload.(string); ok {
