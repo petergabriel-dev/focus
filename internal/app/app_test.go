@@ -2,6 +2,10 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -171,5 +175,146 @@ func TestApp_StartTurn_Cancel(t *testing.T) {
 	}
 	if !foundAbort {
 		t.Errorf("Expected AbortedMsg in remaining events, got %+v", remaining)
+	}
+}
+
+type mockRoundTripper struct {
+	roundTrip func(req *http.Request) (*http.Response, error)
+}
+
+func (m *mockRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return m.roundTrip(req)
+}
+
+func TestAppModelAndEffort(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "focus-app-model-effort-test")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	setupMockAuth(t, tempDir)
+
+	mgr := session.NewManager(filepath.Join(tempDir, "sessions"), nil, nil)
+	sessionID, err := mgr.Create(tempDir, "test-session")
+	if err != nil {
+		t.Fatalf("failed to create session: %v", err)
+	}
+
+	// 1. Pre-seed the session store on disk with specific model and effort
+	store, err := mgr.Open(sessionID)
+	if err != nil {
+		t.Fatalf("failed to open session: %v", err)
+	}
+	if err := store.SetModel("gpt-5.5"); err != nil {
+		t.Fatalf("failed to set model: %v", err)
+	}
+	if err := store.SetReasoningEffort("low"); err != nil {
+		t.Fatalf("failed to set effort: %v", err)
+	}
+
+	app := NewApp(mgr, tempDir)
+
+	// 2. ResumeSession should load and clamp them
+	if err := app.ResumeSession(sessionID); err != nil {
+		t.Fatalf("failed to resume session: %v", err)
+	}
+
+	if app.ActiveModel().ID != "gpt-5.5" {
+		t.Errorf("expected active model 'gpt-5.5', got %q", app.ActiveModel().ID)
+	}
+	if app.ActiveEffort() != provider.ThinkingLevelLow {
+		t.Errorf("expected active effort 'low', got %q", app.ActiveEffort())
+	}
+
+	// 3. SetActiveModel should update store and re-clamp effort
+	app.SetActiveModel(provider.ModelGPT53CodexSpark)
+	if app.ActiveModel().ID != "gpt-5.3-codex-spark" {
+		t.Errorf("expected active model 'gpt-5.3-codex-spark', got %q", app.ActiveModel().ID)
+	}
+
+	// Reopen to verify disk persistence
+	verifyStore, err := mgr.Open(sessionID)
+	if err != nil {
+		t.Fatalf("failed to reopen session: %v", err)
+	}
+	if verifyStore.Model() != "gpt-5.3-codex-spark" {
+		t.Errorf("expected store model 'gpt-5.3-codex-spark', got %q", verifyStore.Model())
+	}
+
+	// 4. SetActiveEffort should update store
+	app.SetActiveEffort(provider.ThinkingLevelHigh)
+	if app.ActiveEffort() != provider.ThinkingLevelHigh {
+		t.Errorf("expected active effort 'high', got %q", app.ActiveEffort())
+	}
+
+	verifyStore2, err := mgr.Open(sessionID)
+	if err != nil {
+		t.Fatalf("failed to reopen session: %v", err)
+	}
+	if verifyStore2.ReasoningEffort() != "high" {
+		t.Errorf("expected store effort 'high', got %q", verifyStore2.ReasoningEffort())
+	}
+
+	// 5. StartTurn sets realAgent.Model and ReasoningEffort
+	var capturedModel string
+	var capturedEffort string
+
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bodyBytes, _ := io.ReadAll(r.Body)
+		var parsed struct {
+			Model     string `json:"model"`
+			Reasoning *struct {
+				Effort string `json:"effort"`
+			} `json:"reasoning"`
+		}
+		json.Unmarshal(bodyBytes, &parsed)
+		capturedModel = parsed.Model
+		if parsed.Reasoning != nil {
+			capturedEffort = parsed.Reasoning.Effort
+		}
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Write([]byte(`data: {"type": "response.created", "response": {"id": "resp_1"}}
+
+data: {"type": "response.completed", "response": {"id": "resp_1", "status": "completed"}}
+`))
+	}))
+	defer mockServer.Close()
+
+	// Update app's active model BaseURL to direct request to our mock server
+	testModel := app.ActiveModel()
+	testModel.BaseURL = mockServer.URL
+	app.SetActiveModel(testModel)
+
+	// We append a node to the store to avoid LoadBranchContext failures in StartTurn
+	// We use verifyStore2 to append it
+	dummyNode := agent.Message{
+		ID:        "msg_root",
+		Role:      "user",
+		CreatedAt: time.Now(),
+		Status:    agent.StatusComplete,
+	}
+	if err := verifyStore2.AppendNode(dummyNode); err != nil {
+		t.Fatalf("failed to append node: %v", err)
+	}
+	if err := verifyStore2.UpdateHead("main", "msg_root"); err != nil {
+		t.Fatalf("failed to update head: %v", err)
+	}
+
+	ch, err := app.StartTurn(context.Background(), "hello")
+	if err != nil {
+		t.Fatalf("StartTurn failed: %v", err)
+	}
+
+	// Wait for StartTurn to complete
+	for range ch {
+	}
+
+	if capturedModel != "gpt-5.3-codex-spark" {
+		t.Errorf("expected captured model to be 'gpt-5.3-codex-spark', got %q", capturedModel)
+	}
+	if capturedEffort != "high" {
+		t.Errorf("expected captured effort to be 'high', got %q", capturedEffort)
 	}
 }

@@ -73,6 +73,7 @@ type App struct {
 	store        *session.Store
 	workingDir   string
 	activeModel  provider.Model
+	activeEffort provider.ThinkingLevel
 	cancelFunc   context.CancelFunc
 	newAgentFunc func(prov any, reg any, store agent.SessionStore, prompt agent.SystemPromptSource, sink agent.EventSink) agentRunner
 }
@@ -80,9 +81,10 @@ type App struct {
 // NewApp creates a new App boundary instance.
 func NewApp(sessMgr *session.Manager, workingDir string) *App {
 	return &App{
-		sessMgr:     sessMgr,
-		workingDir:  workingDir,
-		activeModel: provider.DefaultModel(),
+		sessMgr:      sessMgr,
+		workingDir:   workingDir,
+		activeModel:  provider.DefaultModel(),
+		activeEffort: provider.ThinkingLevelMedium,
 	}
 }
 
@@ -93,11 +95,42 @@ func (a *App) ActiveModel() provider.Model {
 	return a.activeModel
 }
 
-// SetActiveModel updates the active Codex Responses model for future turns.
+// SetActiveModel updates the active Codex Responses model for future turns, persists it, and re-clamps effort.
 func (a *App) SetActiveModel(m provider.Model) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.activeModel = m
+
+	if a.store != nil {
+		_ = a.store.SetModel(m.ID)
+	}
+
+	clamped := provider.ClampThinkingLevel(m, a.activeEffort)
+	a.activeEffort = clamped
+
+	if a.store != nil {
+		_ = a.store.SetReasoningEffort(string(clamped))
+	}
+}
+
+// ActiveEffort returns the currently selected thinking level effort.
+func (a *App) ActiveEffort() provider.ThinkingLevel {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.activeEffort
+}
+
+// SetActiveEffort updates the active thinking level effort for future turns and persists it.
+func (a *App) SetActiveEffort(level provider.ThinkingLevel) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	clamped := provider.ClampThinkingLevel(a.activeModel, level)
+	a.activeEffort = clamped
+
+	if a.store != nil {
+		_ = a.store.SetReasoningEffort(string(clamped))
+	}
 }
 
 // Cancel terminates any in-flight agent run turn context.
@@ -159,6 +192,7 @@ func (a *App) StartTurn(ctx context.Context, userInput string) (<-chan UIEvent, 
 	} else {
 		realAgent := agent.NewAgent(client, registry, a.store, promptSource, sink, nil, nil)
 		realAgent.Model = a.activeModel
+		realAgent.ReasoningEffort = a.activeEffort
 		agRunner = realAgent
 	}
 
@@ -267,6 +301,29 @@ func (a *App) ResumeSession(sessionID string) error {
 		return err
 	}
 	a.store = store
+
+	persistedModelID := store.Model()
+	var activeModel provider.Model
+	if persistedModelID != "" {
+		var found bool
+		if activeModel, found = provider.ModelByID(persistedModelID); !found {
+			activeModel = provider.DefaultModel()
+		}
+	} else {
+		activeModel = provider.DefaultModel()
+	}
+
+	persistedEffortStr := store.ReasoningEffort()
+	var activeEffort provider.ThinkingLevel
+	if persistedEffortStr != "" {
+		activeEffort = provider.ClampThinkingLevel(activeModel, provider.ThinkingLevel(persistedEffortStr))
+	} else {
+		activeEffort = provider.ClampThinkingLevel(activeModel, provider.ThinkingLevelMedium)
+	}
+
+	a.activeModel = activeModel
+	a.activeEffort = activeEffort
+
 	return nil
 }
 
