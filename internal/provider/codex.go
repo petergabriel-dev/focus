@@ -65,6 +65,16 @@ func (c *CodexClient) BuildRequest(ctx context.Context, req *Request) (*http.Req
 	if len(req.Transcript) > 0 {
 		for _, msg := range req.Transcript {
 			switch msg.Role {
+			case "system":
+				inputItems = append(inputItems, map[string]any{
+					"role": "system",
+					"content": []map[string]any{
+						{
+							"type": "input_text",
+							"text": msg.Content,
+						},
+					},
+				})
 			case "user":
 				inputItems = append(inputItems, map[string]any{
 					"role": "user",

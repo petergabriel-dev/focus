@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"sync"
 )
 
@@ -42,6 +43,67 @@ func (s *MemorySessionStore) UpdateHead(branchID string, nodeID string) error {
 	return nil
 }
 
+func applyCompaction(path []Message) []Message {
+	var compactionNode *Message
+	var compactionIdx = -1
+
+	// Walk from leaf (end of path) to root (start of path) to find the latest compaction node
+	for i := len(path) - 1; i >= 0; i-- {
+		if path[i].Role == RoleCompaction {
+			compactionNode = &path[i]
+			compactionIdx = i
+			break
+		}
+	}
+
+	if compactionNode == nil {
+		return path
+	}
+
+	// Build summary message
+	summaryText := fmt.Sprintf("The conversation history before this point was compacted into the following summary:\n\n<summary>\n%s\n</summary>", compactionNode.Summary)
+	summaryMsg := Message{
+		ID:              compactionNode.ID + "_summary",
+		ParentID:        compactionNode.ParentID,
+		TurnID:          compactionNode.TurnID,
+		Role:            "system",
+		CreatedAt:       compactionNode.CreatedAt,
+		Content: []ContentPart{
+			{
+				Type: PartText,
+				Text: summaryText,
+			},
+		},
+		Status:          StatusComplete,
+		Summary:         "",
+		FirstKeptNodeID: "",
+		TokensBefore:    0,
+	}
+
+	var context []Message
+	context = append(context, summaryMsg)
+
+	// Emit kept messages (from FirstKeptNodeID up to the compaction node, exclusive)
+	if compactionNode.FirstKeptNodeID != "" {
+		foundFirstKept := false
+		for i := 0; i < compactionIdx; i++ {
+			if path[i].ID == compactionNode.FirstKeptNodeID {
+				foundFirstKept = true
+			}
+			if foundFirstKept {
+				context = append(context, path[i])
+			}
+		}
+	}
+
+	// Emit messages after compaction
+	for i := compactionIdx + 1; i < len(path); i++ {
+		context = append(context, path[i])
+	}
+
+	return context
+}
+
 // LoadBranchContext resolves parent node links recursively from a branch head
 // and returns the chronological sequence of transcript messages.
 func (s *MemorySessionStore) LoadBranchContext(branchID string) ([]Message, error) {
@@ -64,5 +126,5 @@ func (s *MemorySessionStore) LoadBranchContext(branchID string) ([]Message, erro
 		context = append([]Message{node}, context...)
 		currID = node.ParentID
 	}
-	return context, nil
+	return applyCompaction(context), nil
 }

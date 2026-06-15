@@ -795,3 +795,132 @@ func TestStore_SchemaV2AndCompactionNode(t *testing.T) {
 		t.Errorf("expected TokensBefore 1500, got %d", compactNode.TokensBefore)
 	}
 }
+
+func TestStore_CompactionContextReconstruction(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "focus-store-compaction-reconstruct")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	sessionsRoot := filepath.Join(tempDir, "sessions")
+	mgr := NewManager(sessionsRoot, nil, nil)
+
+	sessID, err := mgr.Create("/proj", "compaction test")
+	if err != nil {
+		t.Fatalf("failed to create session: %v", err)
+	}
+
+	store, err := mgr.Open(sessID)
+	if err != nil {
+		t.Fatalf("failed to open store: %v", err)
+	}
+
+	// Setup nodes:
+	// msg_1 (user) -> msg_2 (assistant) -> msg_3 (user) -> msg_compact (compaction) -> msg_4 (user) -> msg_5 (assistant)
+	// Sibling branch from msg_2: msg_sib_3
+	nodes := []agent.Message{
+		{ID: "msg_1", ParentID: "", TurnID: "t1", Role: "user", Status: agent.StatusComplete},
+		{ID: "msg_2", ParentID: "msg_1", TurnID: "t1", Role: "assistant", Status: agent.StatusComplete},
+		{ID: "msg_3", ParentID: "msg_2", TurnID: "t2", Role: "user", Status: agent.StatusComplete},
+		{
+			ID:              "msg_compact",
+			ParentID:        "msg_3",
+			TurnID:          "t2",
+			Role:            agent.RoleCompaction,
+			Status:          agent.StatusComplete,
+			Summary:         "compaction summary text",
+			FirstKeptNodeID: "msg_2",
+			TokensBefore:    100,
+		},
+		{ID: "msg_4", ParentID: "msg_compact", TurnID: "t3", Role: "user", Status: agent.StatusComplete},
+		{ID: "msg_5", ParentID: "msg_4", TurnID: "t3", Role: "assistant", Status: agent.StatusComplete},
+		{ID: "msg_sib_3", ParentID: "msg_2", TurnID: "t2_sib", Role: "user", Status: agent.StatusComplete},
+	}
+
+	for _, n := range nodes {
+		if err := store.AppendNode(n); err != nil {
+			t.Fatalf("failed to append node %s: %v", n.ID, err)
+		}
+	}
+
+	// 1. Test no compaction (walk from msg_2)
+	// Should return: msg_1 -> msg_2
+	if err := store.UpdateHead("main", "msg_2"); err != nil {
+		t.Fatalf("UpdateHead failed: %v", err)
+	}
+	ctxNoComp, err := store.LoadBranchContext("main")
+	if err != nil {
+		t.Fatalf("LoadBranchContext failed: %v", err)
+	}
+	if len(ctxNoComp) != 2 || ctxNoComp[0].ID != "msg_1" || ctxNoComp[1].ID != "msg_2" {
+		t.Errorf("expected msg_1 -> msg_2, got length %d", len(ctxNoComp))
+	}
+
+	// 2. Test compaction substitution (walk from msg_5)
+	// msg_compact has FirstKeptNodeID: "msg_2".
+	// Expected context:
+	// - msg_compact_summary (system summary)
+	// - msg_2 (assistant, first kept node)
+	// - msg_3 (user)
+	// - msg_4 (user, after compaction)
+	// - msg_5 (assistant, after compaction)
+	// Note: msg_1 is excluded.
+	if err := store.UpdateHead("main", "msg_5"); err != nil {
+		t.Fatalf("UpdateHead failed: %v", err)
+	}
+	ctxComp, err := store.LoadBranchContext("main")
+	if err != nil {
+		t.Fatalf("LoadBranchContext failed: %v", err)
+	}
+
+	if len(ctxComp) != 5 {
+		t.Fatalf("expected compacted context length 5, got %d", len(ctxComp))
+	}
+	if ctxComp[0].Role != "system" || !strings.Contains(ctxComp[0].ID, "_summary") || !strings.Contains(ctxComp[0].Content[0].Text, "compaction summary text") {
+		t.Errorf("expected summary node first, got: %+v", ctxComp[0])
+	}
+	if ctxComp[1].ID != "msg_2" {
+		t.Errorf("expected msg_2 (first kept node) next, got: %s", ctxComp[1].ID)
+	}
+	if ctxComp[2].ID != "msg_3" {
+		t.Errorf("expected msg_3, got: %s", ctxComp[2].ID)
+	}
+	if ctxComp[3].ID != "msg_4" {
+		t.Errorf("expected msg_4, got: %s", ctxComp[3].ID)
+	}
+	if ctxComp[4].ID != "msg_5" {
+		t.Errorf("expected msg_5, got: %s", ctxComp[4].ID)
+	}
+
+	// 3. Test fork-before-compaction sees full history (fork from msg_3)
+	// Expected context from msg_3: msg_1 -> msg_2 -> msg_3
+	forkID, err := mgr.ForkNewSession(sessID, "msg_3")
+	if err != nil {
+		t.Fatalf("ForkNewSession failed: %v", err)
+	}
+	forkStore, err := mgr.Open(forkID)
+	if err != nil {
+		t.Fatalf("Open forkStore failed: %v", err)
+	}
+	ctxFork, err := forkStore.LoadBranchContext("main")
+	if err != nil {
+		t.Fatalf("LoadBranchContext failed on fork: %v", err)
+	}
+	if len(ctxFork) != 3 || ctxFork[0].ID != "msg_1" || ctxFork[1].ID != "msg_2" || ctxFork[2].ID != "msg_3" {
+		t.Errorf("expected msg_1 -> msg_2 -> msg_3 for fork, got length %d", len(ctxFork))
+	}
+
+	// 4. Test sibling branch unaffected (walk from msg_sib_3)
+	// Expected context: msg_1 -> msg_2 -> msg_sib_3
+	if err := store.BranchAt("msg_sib_3", "sib_branch"); err != nil {
+		t.Fatalf("BranchAt failed: %v", err)
+	}
+	ctxSib, err := store.LoadBranchContext("sib_branch")
+	if err != nil {
+		t.Fatalf("LoadBranchContext failed on sibling branch: %v", err)
+	}
+	if len(ctxSib) != 3 || ctxSib[0].ID != "msg_1" || ctxSib[1].ID != "msg_2" || ctxSib[2].ID != "msg_sib_3" {
+		t.Errorf("expected msg_1 -> msg_2 -> msg_sib_3 for sibling, got length %d", len(ctxSib))
+	}
+}

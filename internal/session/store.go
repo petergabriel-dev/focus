@@ -389,6 +389,64 @@ func (s *Store) SetReasoningEffort(level string) error {
 	return atomicWriteJSON(sessionPath, s.session)
 }
 
+func applyCompaction(path []agent.Message) []agent.Message {
+	var compactionNode *agent.Message
+	var compactionIdx = -1
+
+	// Walk from leaf (end of path) to root (start of path) to find the latest compaction node
+	for i := len(path) - 1; i >= 0; i-- {
+		if path[i].Role == agent.RoleCompaction {
+			compactionNode = &path[i]
+			compactionIdx = i
+			break
+		}
+	}
+
+	if compactionNode == nil {
+		return path
+	}
+
+	// Build summary message
+	summaryText := fmt.Sprintf("The conversation history before this point was compacted into the following summary:\n\n<summary>\n%s\n</summary>", compactionNode.Summary)
+	summaryMsg := agent.Message{
+		ID:        compactionNode.ID + "_summary",
+		ParentID:  compactionNode.ParentID,
+		TurnID:    compactionNode.TurnID,
+		Role:      "system",
+		CreatedAt: compactionNode.CreatedAt,
+		Content: []agent.ContentPart{
+			{
+				Type: agent.PartText,
+				Text: summaryText,
+			},
+		},
+		Status: agent.StatusComplete,
+	}
+
+	var context []agent.Message
+	context = append(context, summaryMsg)
+
+	// Emit kept messages (from FirstKeptNodeID up to the compaction node, exclusive)
+	if compactionNode.FirstKeptNodeID != "" {
+		foundFirstKept := false
+		for i := 0; i < compactionIdx; i++ {
+			if path[i].ID == compactionNode.FirstKeptNodeID {
+				foundFirstKept = true
+			}
+			if foundFirstKept {
+				context = append(context, path[i])
+			}
+		}
+	}
+
+	// Emit messages after compaction
+	for i := compactionIdx + 1; i < len(path); i++ {
+		context = append(context, path[i])
+	}
+
+	return context
+}
+
 func (s *Store) LoadBranchContext(branchID string) ([]agent.Message, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -414,7 +472,7 @@ func (s *Store) LoadBranchContext(branchID string) ([]agent.Message, error) {
 		context = append([]agent.Message{node}, context...)
 		currID = node.ParentID
 	}
-	return context, nil
+	return applyCompaction(context), nil
 }
 
 func (s *Store) BranchAt(nodeID string, branchID string) error {
