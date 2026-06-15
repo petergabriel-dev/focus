@@ -3,10 +3,12 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/petergabriel-dev/focus/internal/auth"
 )
@@ -464,3 +466,185 @@ func TestBuildRequestReasoningEffort(t *testing.T) {
 		}
 	})
 }
+
+func TestClassifiers(t *testing.T) {
+	t.Run("isTerminalRateLimitError", func(t *testing.T) {
+		tests := []struct {
+			status int
+			body   string
+			want   bool
+		}{
+			{200, "", false},
+			{429, "", false}, // bare 429 is transient
+			{429, `{"code": "usage_limit_reached"}`, true},
+			{429, `{"error": {"type": "usage_limit_reached"}}`, true},
+			{429, "FreeUsageLimitError", true},
+			{429, "GoUsageLimitError", true},
+			{429, "Monthly usage limit reached", true},
+			{429, "quota exceeded", true},
+			{429, "billing", true},
+			{500, "GoUsageLimitError", false}, // only 429 status checks body keywords
+		}
+
+		for _, tt := range tests {
+			if got := isTerminalRateLimitError(tt.status, tt.body); got != tt.want {
+				t.Errorf("isTerminalRateLimitError(%d, %q) = %t, want %t", tt.status, tt.body, got, tt.want)
+			}
+		}
+	})
+
+	t.Run("isRetryableError", func(t *testing.T) {
+		tests := []struct {
+			name   string
+			err    error
+			status int
+			body   string
+			want   bool
+		}{
+			{"network error", errors.New("connection reset"), 0, "", true},
+			{"canceled context", context.Canceled, 0, "", false},
+			{"500 server error", nil, 500, "", true},
+			{"503 service unavailable", nil, 503, "", true},
+			{"429 transient", nil, 429, "", true},
+			{"429 terminal", nil, 429, "GoUsageLimitError", false},
+			{"400 bad request", nil, 400, "", false},
+			{"200 overloaded", nil, 200, "overloaded", true},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				var resp *http.Response
+				if tt.status > 0 {
+					resp = &http.Response{StatusCode: tt.status}
+				}
+				if got := isRetryableError(tt.err, resp, tt.body); got != tt.want {
+					t.Errorf("isRetryableError() = %t, want %t", got, tt.want)
+				}
+			})
+		}
+	})
+
+	t.Run("getRetryAfterDelayMs", func(t *testing.T) {
+		resp := &http.Response{
+			Header: make(http.Header),
+		}
+
+		// 1. None
+		if delay := getRetryAfterDelayMs(resp); delay != 0 {
+			t.Errorf("Expected 0 delay, got %d", delay)
+		}
+
+		// 2. retry-after-ms
+		resp.Header.Set("retry-after-ms", "1500")
+		if delay := getRetryAfterDelayMs(resp); delay != 1500 {
+			t.Errorf("Expected 1500ms delay, got %d", delay)
+		}
+
+		// 3. retry-after (seconds)
+		resp.Header.Del("retry-after-ms")
+		resp.Header.Set("retry-after", "3")
+		if delay := getRetryAfterDelayMs(resp); delay != 3000 {
+			t.Errorf("Expected 3000ms delay, got %d", delay)
+		}
+
+		// 4. retry-after (HTTP time)
+		resp.Header.Del("retry-after-ms")
+		// 10 seconds in the future
+		future := time.Now().Add(10 * time.Second).UTC().Format(http.TimeFormat)
+		resp.Header.Set("retry-after", future)
+		delay := getRetryAfterDelayMs(resp)
+		// It should be roughly 10000ms (allow minor drift)
+		if delay < 8000 || delay > 12000 {
+			t.Errorf("Expected ~10000ms delay for HTTP date %q, got %d", future, delay)
+		}
+	})
+}
+
+func TestStreamRetryAndTerminal(t *testing.T) {
+	creds := &auth.Credentials{
+		Access: "token-secret-12345",
+	}
+
+	t.Run("transient errors retried then success", func(t *testing.T) {
+		attempts := 0
+		mockHTTP := &http.Client{
+			Transport: &mockRoundTripper{
+				roundTrip: func(req *http.Request) (*http.Response, error) {
+					attempts++
+					if attempts < 3 {
+						// Return 503 transient error
+						return &http.Response{
+							StatusCode: 503,
+							Body:       io.NopCloser(strings.NewReader("Transient Server Error")),
+						}, nil
+					}
+					// Success on third attempt
+					return &http.Response{
+						StatusCode: 200,
+						Body:       io.NopCloser(strings.NewReader("data: {}\n\ndata: [DONE]\n\n")),
+					}, nil
+				},
+			},
+		}
+
+		client := NewCodexClient(creds, mockHTTP)
+		stream, err := client.Stream(context.Background(), &Request{Model: ModelGPT54})
+		if err != nil {
+			t.Fatalf("Stream failed: %v", err)
+		}
+		if attempts != 3 {
+			t.Errorf("Expected 3 attempts, got %d", attempts)
+		}
+		if stream == nil {
+			t.Error("Expected non-nil stream")
+		}
+	})
+
+	t.Run("terminal usage limit error raised immediately", func(t *testing.T) {
+		attempts := 0
+		mockHTTP := &http.Client{
+			Transport: &mockRoundTripper{
+				roundTrip: func(req *http.Request) (*http.Response, error) {
+					attempts++
+					return &http.Response{
+						StatusCode: 429,
+						Body: io.NopCloser(strings.NewReader(`{
+							"error": {
+								"type": "usage_limit_reached"
+							},
+							"plan_type": "pro",
+							"resets_at": "2026-06-15T19:00:00Z"
+						}`)),
+					}, nil
+				},
+			},
+		}
+
+		client := NewCodexClient(creds, mockHTTP)
+		_, err := client.Stream(context.Background(), &Request{Model: ModelGPT54})
+		if err == nil {
+			t.Fatal("Expected error, got nil")
+		}
+
+		usageErr, ok := err.(*UsageExhausted)
+		if !ok {
+			t.Fatalf("Expected UsageExhausted error, got %T: %v", err, err)
+		}
+
+		if usageErr.PlanType != "pro" {
+			t.Errorf("Expected plan pro, got %q", usageErr.PlanType)
+		}
+		if usageErr.ResetsAt != "2026-06-15T19:00:00Z" {
+			t.Errorf("Expected resets_at 2026-06-15T19:00:00Z, got %q", usageErr.ResetsAt)
+		}
+		if attempts != 1 {
+			t.Errorf("Expected only 1 attempt for terminal error, got %d", attempts)
+		}
+
+		// Security check: Make sure raw credential token is never leaked in the error message
+		if strings.Contains(err.Error(), creds.Access) {
+			t.Errorf("Credential leaked in error message: %v", err)
+		}
+	})
+}
+

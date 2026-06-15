@@ -252,48 +252,252 @@ func (c *CodexClient) BuildRequest(ctx context.Context, req *Request) (*http.Req
 	return httpReq, nil
 }
 
-// Stream executes the Request against the Codex Responses API and returns a Stream.
-func (c *CodexClient) Stream(ctx context.Context, req *Request) (*Stream, error) {
-	httpReq, err := c.BuildRequest(ctx, req)
-	if err != nil {
-		return nil, fmt.Errorf("build request: %w", err)
+// UsageExhausted represents a terminal usage limit or rate limit error.
+type UsageExhausted struct {
+	Message  string
+	PlanType string
+	ResetsAt string
+}
+
+func (e *UsageExhausted) Error() string {
+	return e.Message
+}
+
+type errorPayload struct {
+	Error struct {
+		Message string `json:"message"`
+		Type    string `json:"type"`
+		Code    string `json:"code"`
+	} `json:"error"`
+	Detail   string `json:"detail"`
+	Code     string `json:"code"`
+	Type     string `json:"type"`
+	Message  string `json:"message"`
+	PlanType string `json:"plan_type"`
+	ResetsAt any    `json:"resets_at"`
+}
+
+func hasTerminalKeywords(body string) bool {
+	bodyLower := strings.ToLower(body)
+	terminalKeywords := []string{
+		"gousagelimiterror",
+		"freeusagelimiterror",
+		"monthly usage limit reached",
+		"available balance",
+		"insufficient_quota",
+		"out of budget",
+		"quota exceeded",
+		"billing",
+		"usage_limit_reached",
+		"usage_not_included",
+		"rate_limit_exceeded",
+		"usage limit",
+	}
+	for _, kw := range terminalKeywords {
+		if strings.Contains(bodyLower, kw) {
+			return true
+		}
 	}
 
-	resp, err := c.http.Do(httpReq)
+	var payload errorPayload
+	if err := json.Unmarshal([]byte(body), &payload); err == nil {
+		errCode := strings.ToLower(payload.Code)
+		errType := strings.ToLower(payload.Type)
+		innerCode := strings.ToLower(payload.Error.Code)
+		innerType := strings.ToLower(payload.Error.Type)
+
+		terminalCodes := map[string]bool{
+			"usage_limit_reached": true,
+			"usage_not_included":  true,
+			"rate_limit_exceeded": true,
+			"insufficient_quota":  true,
+		}
+		if terminalCodes[errCode] || terminalCodes[errType] || terminalCodes[innerCode] || terminalCodes[innerType] {
+			return true
+		}
+	}
+	return false
+}
+
+func isTerminalRateLimitError(statusCode int, body string) bool {
+	if statusCode == 429 {
+		return hasTerminalKeywords(body)
+	}
+	return false
+}
+
+func isRetryableError(err error, resp *http.Response, body string) bool {
 	if err != nil {
-		return nil, fmt.Errorf("execute request: %w", err)
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return false
+		}
+		return true
+	}
+	if resp == nil {
+		return false
 	}
 
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		defer resp.Body.Close()
-		bodyBytes, _ := io.ReadAll(resp.Body)
-		errStr := string(bodyBytes)
+	switch resp.StatusCode {
+	case 429:
+		return !hasTerminalKeywords(body)
+	case 500, 502, 503, 504:
+		return true
+	}
 
-		isUsageLimit := resp.StatusCode == 429
-		if !isUsageLimit {
-			errStrLower := strings.ToLower(errStr)
-			if strings.Contains(errStrLower, "usage_limit_reached") ||
-				strings.Contains(errStrLower, "usage_not_included") ||
-				strings.Contains(errStrLower, "rate_limit_exceeded") ||
-				strings.Contains(errStrLower, "gousagelimiterror") ||
-				strings.Contains(errStrLower, "freeusagelimiterror") ||
-				strings.Contains(errStrLower, "usage limit") {
-				isUsageLimit = true
+	bodyLower := strings.ToLower(body)
+	if strings.Contains(bodyLower, "overloaded") {
+		return true
+	}
+
+	return false
+}
+
+func getRetryAfterDelayMs(resp *http.Response) int64 {
+	if resp == nil {
+		return 0
+	}
+
+	if val := resp.Header.Get("retry-after-ms"); val != "" {
+		var ms int64
+		if _, err := fmt.Sscanf(val, "%d", &ms); err == nil {
+			return ms
+		}
+	}
+
+	if val := resp.Header.Get("retry-after"); val != "" {
+		var secs int64
+		if _, err := fmt.Sscanf(val, "%d", &secs); err == nil {
+			return secs * 1000
+		}
+
+		if t, err := http.ParseTime(val); err == nil {
+			delay := time.Until(t)
+			if delay > 0 {
+				return delay.Milliseconds()
 			}
 		}
-
-		if isUsageLimit {
-			return nil, errors.New("You have hit your ChatGPT usage limit. Please try again later.")
-		}
-
-		redacted := redactTokens(errStr)
-		if redacted == "" {
-			redacted = fmt.Sprintf("HTTP %d", resp.StatusCode)
-		}
-		return nil, fmt.Errorf("provider error (HTTP %d): %s", resp.StatusCode, redacted)
 	}
 
-	return NewStream(ctx, resp.Body), nil
+	return 0
+}
+
+func makeUsageExhaustedError(statusCode int, body string) *UsageExhausted {
+	var payload errorPayload
+	_ = json.Unmarshal([]byte(body), &payload)
+
+	resetsAtStr := ""
+	if payload.ResetsAt != nil {
+		switch v := payload.ResetsAt.(type) {
+		case string:
+			resetsAtStr = v
+		case float64:
+			t := time.Unix(int64(v), 0)
+			resetsAtStr = t.Format(time.RFC3339)
+		}
+	}
+
+	var msgParts []string
+	msgParts = append(msgParts, "You have hit your ChatGPT usage limit.")
+	if payload.PlanType != "" {
+		msgParts = append(msgParts, fmt.Sprintf("Plan: %s.", payload.PlanType))
+	}
+	if resetsAtStr != "" {
+		msgParts = append(msgParts, fmt.Sprintf("Resets at: %s.", resetsAtStr))
+	} else {
+		msgParts = append(msgParts, "Please try again later.")
+	}
+	friendlyMsg := strings.Join(msgParts, " ")
+	friendlyMsg = redactTokens(friendlyMsg)
+
+	return &UsageExhausted{
+		Message:  friendlyMsg,
+		PlanType: payload.PlanType,
+		ResetsAt: resetsAtStr,
+	}
+}
+
+// Stream executes the Request against the Codex Responses API and returns a Stream.
+func (c *CodexClient) Stream(ctx context.Context, req *Request) (*Stream, error) {
+	backoff := 500 * time.Millisecond
+	maxBackoff := 10 * time.Second
+	maxAttempts := 5
+	var lastErr error
+
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		default:
+		}
+
+		httpReq, err := c.BuildRequest(ctx, req)
+		if err != nil {
+			return nil, fmt.Errorf("build request: %w", err)
+		}
+
+		resp, err := c.http.Do(httpReq)
+		lastErr = err
+
+		var bodyBytes []byte
+		var bodyStr string
+		if resp != nil {
+			defer resp.Body.Close()
+			bodyBytes, _ = io.ReadAll(resp.Body)
+			bodyStr = string(bodyBytes)
+		}
+
+		if err == nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			resp.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+			return NewStream(ctx, resp.Body), nil
+		}
+
+		isRetry := isRetryableError(err, resp, bodyStr)
+		isTerminal := isTerminalRateLimitError(resp.StatusCode, bodyStr)
+
+		if isTerminal {
+			return nil, makeUsageExhaustedError(resp.StatusCode, bodyStr)
+		}
+
+		if !isRetry || attempt == maxAttempts {
+			if err != nil {
+				return nil, fmt.Errorf("execute request: %w", err)
+			}
+
+			if resp.StatusCode == 429 || hasTerminalKeywords(bodyStr) {
+				return nil, makeUsageExhaustedError(resp.StatusCode, bodyStr)
+			}
+
+			redacted := redactTokens(bodyStr)
+			if redacted == "" {
+				redacted = fmt.Sprintf("HTTP %d", resp.StatusCode)
+			}
+			return nil, fmt.Errorf("provider error (HTTP %d): %s", resp.StatusCode, redacted)
+		}
+
+		delay := backoff
+		if resp != nil {
+			headerDelayMs := getRetryAfterDelayMs(resp)
+			if headerDelayMs > 0 {
+				headerDelay := time.Duration(headerDelayMs) * time.Millisecond
+				if headerDelay > delay {
+					delay = headerDelay
+				}
+			}
+		}
+		if delay > maxBackoff {
+			delay = maxBackoff
+		}
+
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(delay):
+		}
+
+		backoff *= 2
+	}
+
+	return nil, fmt.Errorf("execute request failed after %d attempts: %w", maxAttempts, lastErr)
 }
 
 func resolveCodexURL(baseURL string) string {
