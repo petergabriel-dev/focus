@@ -58,9 +58,10 @@ This document records the developer setup and common commands.
 - `Enter`: Submit prompt.
 - `Ctrl+C` or `/quit`: Exits the TUI.
 - `Ctrl+O`: Toggle full/compact tool outputs (expanded view of arguments/results).
-- `Ctrl+T` or `Shift+Tab`: Toggle reasoning/thinking collapsible block expansion.
-- `Ctrl+L`: Open the interactive model selector overlay.
-- `Ctrl+P`: Cycle the active provider model directly.
+- `Ctrl+T`: Toggle reasoning/thinking collapsible block expansion.
+- `Shift+Tab`: Cycle the active model's supported reasoning effort levels (minimal -> low -> medium -> high -> xhigh, wrapping).
+- `Ctrl+L`: Open the interactive model selector overlay. Selection persists per session.
+- `Ctrl+P`: Cycle the active provider model directly. Selection persists per session.
 
 #### TUI Slash Commands
 Enter these commands in the prompt input field:

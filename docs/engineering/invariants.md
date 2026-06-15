@@ -34,3 +34,7 @@ This document defines absolute guarantees and invariants maintained across the `
 
 ## Interactive TUI Auth Gate
 - **Blocking Authentication Check**: The bare `focus` and `focus tui` commands must perform a blocking check for credentials via `auth.EnsureValid` before initializing the Bubble Tea program to prevent starting interactive loops with invalid credentials.
+
+## Per-Session Model & Effort Persistence
+- **Defaults for New Sessions Only**: Default settings (e.g., model `gpt-5.4` and effort `medium`) are only seeded when creating a brand-new session. Stored session configurations must never be overwritten by default configurations on load or resume.
+- **Thinking Level Clamping**: The active reasoning effort (thinking level) must always be clamped to the active model's supported set before execution or persistence. An unsupported effort level must never be sent to the backend. Models without reasoning support must always resolve/clamp to the `"off"` level, which omits the entire reasoning block from the payload.

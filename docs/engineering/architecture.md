@@ -14,14 +14,14 @@ The confirmed Go module path is:
 - `internal/tools`: Implements model-callable tools (`read`, `write`, `edit`, `bash`) under a unified `Registry`. Encapsulates I/O using the `FileSystem` interface and command execution using the `ProcessRunner` interface. Ensures thread-safety on mutations to the same resolved path using `PathMutex`.
 - `internal/agent`: Orchestrates the headless, multi-turn agent loop. Defines the `SessionStore` interface and `Message` transcript structures.
 - `internal/session`: Implements persistent branching session trees (`Store`) and session index/metadata management (`Manager`) satisfying `agent.SessionStore`. Implements durability with `O_APPEND+fsync` for nodes and atomic renames for metadata (`0600` permissions), session indexing, recovery, and session forking.
-- `internal/app`: UI-agnostic application adapter. Wraps the agent loop and coordinates streaming events (`TextDeltaMsg`, `ThinkingDeltaMsg`, `StatusMsg`, etc.) over a thread-safe, buffered channel to the UI. Manages runtime settings like model selection and session lifecycle.
-- `internal/tui`: Interactive surface built on the Bubble Tea framework (`tea.Model`). Consumes the event stream from `internal/app`, displaying real-time agent output, collateral thinking blocks (collapsible), tool calls, and branch/session metadata. It supports slash commands, interactive selector overlays (for session creation/resume, branch switching), and model selection controls.
+- `internal/app`: UI-agnostic application adapter. Wraps the agent loop and coordinates streaming events (`TextDeltaMsg`, `ThinkingDeltaMsg`, `StatusMsg`, etc.) over a thread-safe, buffered channel to the UI. Manages runtime settings like model selection and reasoning effort level, and handles session lifecycle loading/persistence.
+- `internal/tui`: Interactive surface built on the Bubble Tea framework (`tea.Model`). Consumes the event stream from `internal/app`, displaying real-time agent output, collateral thinking blocks (collapsible), tool calls, and branch/session metadata. It supports slash commands, interactive selector overlays (for session creation/resume, branch switching), model selection controls, and a reasoning effort selector.
 
 ## On-Disk Layout
 Session data is persisted under the config directory:
 ```text
 ~/.config/focus/sessions/index.json                # Summary index of all sessions
-~/.config/focus/sessions/<session-id>/session.json   # Per-session metadata (workingDir, active branch, active node, forkedFrom info)
+~/.config/focus/sessions/<session-id>/session.json   # Per-session metadata (workingDir, active branch, active node, model, reasoningEffort, forkedFrom info)
 ~/.config/focus/sessions/<session-id>/nodes.jsonl   # Append-only list of node records (user, assistant, toolResult messages)
 ~/.config/focus/sessions/<session-id>/branches.json  # Mapping of branch names to head node IDs
 ```
@@ -54,8 +54,17 @@ When running the interactive TUI (via bare `focus` or `focus tui`):
 4. The user submits a prompt, which starts a background goroutine via `app.App.StartTurn`.
 5. `app.App` runs the agent loop, intercepting raw agent events and formatting/streaming them to a 256-buffered channel as typed messages.
 6. The TUI's update loop listens for channel messages, modifying its local state (e.g. accumulating text or thinking blocks, recording tool rows) and triggering re-renders.
-7. Keyboard shortcuts allow toggling expanded tool info (`Ctrl+O`), collapsing/expanding thinking blocks (`Shift+Tab` / `Ctrl+T`), popping up the model selector (`Ctrl+L`), and cycling models (`Ctrl+P`).
+7. Keyboard shortcuts allow toggling expanded tool info (`Ctrl+O`), toggling thinking block visibility (`Ctrl+T`), cycling reasoning effort levels (`Shift+Tab`), opening the model selector (`Ctrl+L`), and cycling models (`Ctrl+P`).
 8. Interactive overlays display lists of sessions or branches for switching/forking, intercepting keyboard focus.
+
+### Model and Effort Level Plumbing
+When a user changes the model or cycles the effort level in the TUI:
+1. `tui` handles the keys (`Ctrl+L`/`Ctrl+P` for models, `Shift+Tab` for effort levels) and invokes `app.SetActiveModel` or `app.SetActiveEffort`.
+2. `app` updates its in-memory state, clamps the effort level to the supported levels of the target model, and write-throughs the updated configurations to the active session `Store`.
+3. `session.Store` updates `session.json` and performs a durable, atomic write to disk.
+4. On the next turn, `app` sets the active model and effort on the runner `agent.Agent`.
+5. `agent.Agent` passes the configured reasoning effort to the provider request.
+6. `provider.CodexClient` maps the configured effort to the backend payload and omits the reasoning block if set to "off".
 
 ## Credential File Path
 OAuth credentials and token metadata are persisted in JSON format at:
