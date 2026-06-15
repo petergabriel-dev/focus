@@ -71,6 +71,34 @@ Enter these commands in the prompt input field:
 - `/fork <branch>`: Fork a new branch from the active branch/node.
 - `/quit`: Exit the TUI session.
 
+### Non-Interactive Print/JSON Mode
+
+Run the multi-turn agent loop in non-interactive print mode using `-p` or `--print`. The output format defaults to `text` and can be switched to `json` for structured JSONL streams.
+
+- **Run in Text Mode (Default)**:
+  ```bash
+  GOTOOLCHAIN=local go run ./cmd/focus -p "list all go files"
+  ```
+- **Run in JSONL Mode**:
+  ```bash
+  GOTOOLCHAIN=local go run ./cmd/focus -p "list all go files" --output-format json
+  ```
+- **Resume a Session in Print Mode**:
+  ```bash
+  GOTOOLCHAIN=local go run ./cmd/focus -p --resume <session-id> "continue the session"
+  ```
+- **Override Model and Reasoning Effort**:
+  ```bash
+  GOTOOLCHAIN=local go run ./cmd/focus -p --model "gpt-5.3-codex-spark" --effort "high" "explain the architecture"
+  ```
+- **Apply Execution Bounds (Max turns and Timeout)**:
+  ```bash
+  GOTOOLCHAIN=local go run ./cmd/focus -p --max-turns 10 --timeout 30s "run a deep search"
+  ```
+- **Read Prompt from Standard Input**:
+  ```bash
+  echo "list all go files" | GOTOOLCHAIN=local go run ./cmd/focus -p
+  ```
 
 ## Common Development Commands
 

@@ -52,3 +52,8 @@ This document logs pitfalls, toolchain quirks, and external system risks for dev
 - **Cause**: Bubble Tea models receive async events via a background goroutine publishing to a channel. If the model exits or the channel reader is not terminated properly, background publisher goroutines leak.
 - **Remedy**: Wrap the stream reading in a context-aware cancel loop, ensure the channel is properly drained and context cancelled on termination (as implemented in `app.App`).
 
+## Unattended Headless Bash Execution
+- **Risk**: Unintended destructive commands or runaway processes may execute without supervision in non-interactive print mode.
+- **Trap**: The `bash` tool executes shell commands. In TUI mode, the developer has interactive visibility and control. In print mode (`-p` / `--print`), the runner executes unattended; there is no human confirmation prompt before tool execution.
+- **Mitigation/Remedy**: Callers executing Focus headlessly (e.g., in CI/CD pipelines, automated scripts) MUST run the process within a sandboxed environment (such as a Docker container, microVM, or restricted system user account) with bounded resources, read-only volumes where possible, and strictly restricted network access. Never run unattended print runs with root privileges or directly on production environments.
+

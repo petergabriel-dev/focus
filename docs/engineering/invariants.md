@@ -38,3 +38,13 @@ This document defines absolute guarantees and invariants maintained across the `
 ## Per-Session Model & Effort Persistence
 - **Defaults for New Sessions Only**: Default settings (e.g., model `gpt-5.4` and effort `medium`) are only seeded when creating a brand-new session. Stored session configurations must never be overwritten by default configurations on load or resume.
 - **Thinking Level Clamping**: The active reasoning effort (thinking level) must always be clamped to the active model's supported set before execution or persistence. An unsupported effort level must never be sent to the backend. Models without reasoning support must always resolve/clamp to the `"off"` level, which omits the entire reasoning block from the payload.
+
+## Print/JSON Mode Invariants
+- **Stdout Purity**: In print/JSON mode (`-p` / `--print`), stdout carries exclusively the final text transcript (for text format) or a clean JSONL event stream (for JSON format). All diagnostic logs, status information, thinking blocks (in text format), and tool status are written to stderr.
+- **Headless No Browser**: The headless execution path must never trigger browser-based OAuth logins or prompt interactively. If valid credentials are not present or refresh fails, it must fail fast with exit code `3`.
+- **Exit Code Mapping**: The process must exit with one of the following deterministic exit codes:
+  - `0`: Success (the assistant finished the run successfully).
+  - `1`: Loop or tool error.
+  - `2`: Usage / bad CLI arguments.
+  - `3`: Authentication required.
+  - `4`: Runaway cap hit (max-turns or timeout reached).
