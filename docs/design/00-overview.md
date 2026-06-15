@@ -54,13 +54,7 @@ focus should prefer a compact Go-native core over compatibility with pi's packag
 
 ## Open Questions / Deferred
 
-Deferred v1 features will be summarized in [08-roadmap-deferred.md](08-roadmap-deferred.md). The canonical deferred set is:
-
-- WebSocket transport; v1 will use SSE only. *(Captured Pi notes 26-30.)*
-- Session compaction; v1 will persist branching sessions without compaction. *(Captured Pi notes 17-20.)*
-- API-key fallback; v1 will start with ChatGPT-subscription Codex OAuth/PKCE. *(Captured Pi note 25.)*
-- Print/JSON mode, RPC mode, and SDK mode. *(Captured Pi notes 21-24.)*
-- A second provider or second authentication mechanism. *(Captured Pi notes 21-25.)*
+Deferred v1 features are tracked in the [canonical deferred list](08-roadmap-deferred.md).
 
 Open questions that should be resolved in later design docs:
 

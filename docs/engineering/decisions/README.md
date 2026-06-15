@@ -12,4 +12,5 @@
 | [ADR-0008](ADR-0008-session-persistence.md) | Active | Session persistence seam & durability model (O_APPEND+fsync vs atomic-replace). | Implementing or refactoring transcript persistence, branch navigation, or session management. |
 | [ADR-0009](ADR-0009-m5-tui-integration-model.md) | Active | M5 TUI Integration Model & App-TUI Boundary. | Modifying the interactive TUI layer, keyboard shortcuts, or event routing. |
 | [ADR-0010](ADR-0010-per-session-model-effort-persistence-selector.md) | Active | Per-session model/effort persistence & reasoning-effort selector. | Modifying model selection, reasoning effort cycling, or session persistence. |
+| [ADR-0011](ADR-0011-print-json-mode.md) | Active | Non-interactive Print/JSON mode with stdout purity, schema stability, and deterministic exit codes. | Implementing or modifying print/JSON mode, headless execution, or CLI flag parsing. |
 

@@ -6,7 +6,7 @@ Focus v1 will implement `internal/agent` as a headless multi-turn coding loop. T
 
 The agent loop will be UI-independent. It should not import Bubble Tea, know terminal rendering details, or construct Codex HTTP headers, endpoints, or protocol-specific request bodies. It will depend on provider, tool-registry, session-store, clock/ID, and cancellation abstractions so it can be tested without a real UI, network, shell, or filesystem. The TUI will submit user input, observe stream/status events, and request cancellation through this boundary.
 
-Focus is a Go coding agent inspired by Pi, not a 1:1 TypeScript port. v1 will include the multi-turn loop, `read`, `write`, `edit`, and `bash` tools, persisted branching sessions, a Bubble Tea TUI adapter, Codex OAuth, and an SSE-only Codex Responses provider. Print/JSON, RPC, SDK, WebSocket, API-key fallback, compaction, and TypeScript extensibility surfaces will remain deferred.
+Focus is a Go coding agent inspired by Pi, not a 1:1 TypeScript port. v1 will include the multi-turn loop, `read`, `write`, `edit`, and `bash` tools, persisted branching sessions, a Bubble Tea TUI adapter, Codex OAuth, and an SSE-only Codex Responses provider. Deferred features are tracked in the [canonical deferred list](08-roadmap-deferred.md). TypeScript extensibility compatibility is a non-goal for Focus.
 
 ## Package boundary and dependencies
 
@@ -225,4 +225,4 @@ These tests should not require Bubble Tea, Codex OAuth, real SSE, real filesyste
 - Confirm exact system-prompt file names, precedence, and append-vs-replace merge rules.
 - Confirm session-store policy for partial assistant content on provider cancellation.
 - Define maximum automatic tool/provider continuation limits, if any.
-- Deferred: queued steering/follow-up handling, print/JSON mode, RPC mode, SDK mode, WebSocket provider transport, API-key fallback, session compaction, image content, and TypeScript extensibility compatibility.
+- Deferred: See the [canonical deferred list](08-roadmap-deferred.md).

@@ -10,13 +10,13 @@ Focus v1 is a Go coding agent inspired by Pi, not a 1:1 TypeScript port. The v1 
 
 The build order is fixed. Each milestone should leave behind a thin, verifiable vertical slice for the next subsystem rather than a broad framework.
 
-| Order | Milestone | Goal | Entry Gate | Deliverable | Verification |
-|---:|---|---|---|---|---|
-| 1 | Auth gate | Establish the Codex OAuth/PKCE boundary and token persistence needed by the provider. | Config root decision is sufficient for local credential storage. | Browser-based Codex OAuth/PKCE flow with refresh/use semantics isolated behind the auth package boundary. | A local run can obtain or load credentials without invoking provider, loop, session, or TUI code. |
-| 2 | Single Responses call | Prove one authenticated Codex Responses request over SSE. | Auth gate can supply credentials. | Minimal provider client that sends one request and streams/parses one response path. | A targeted provider smoke test or local command can make exactly one Responses call and surface streamed output. |
-| 3 | Loop + tools | Build the headless agent loop around the provider and v1 tools. | Provider can perform one streamed call. | Multi-turn loop with tool dispatch and result feedback for `read`, `write`, `edit`, and `bash`. | A headless run can complete at least one tool-using turn and continue until model completion or current-turn abort. |
-| 4 | Persisted branching sessions | Persist the headless loop into resumable tree-shaped sessions. | Loop state and transcript events are stable enough to serialize. | Session storage under the Focus config root with create/resume/fork/switch/navigation semantics. | A session can be created, resumed, forked, and navigated without requiring the TUI. |
-| 5 | TUI | Make the Bubble Tea interface the primary v1 user experience. | Headless agent and session APIs are usable without UI dependencies. | Bubble Tea/Lip Gloss/Bubbles TUI for prompt entry, streaming output, tool status, and session/tree interaction. | A user can authenticate if needed, run an agent session, observe streaming/tool activity, and navigate persisted branches from the TUI. |
+| Order | Milestone | Goal | Entry Gate | Deliverable | Verification | Status |
+|---:|---|---|---|---|---|---|
+| 1 | Auth gate | Establish the Codex OAuth/PKCE boundary and token persistence needed by the provider. | Config root decision is sufficient for local credential storage. | Browser-based Codex OAuth/PKCE flow with refresh/use semantics isolated behind the auth package boundary. | A local run can obtain or load credentials without invoking provider, loop, session, or TUI code. | Complete |
+| 2 | Single Responses call | Prove one authenticated Codex Responses request over SSE. | Auth gate can supply credentials. | Minimal provider client that sends one request and streams/parses one response path. | A targeted provider smoke test or local command can make exactly one Responses call and surface streamed output. | Complete |
+| 3 | Loop + tools | Build the headless agent loop around the provider and v1 tools. | Provider can perform one streamed call. | Multi-turn loop with tool dispatch and result feedback for `read`, `write`, `edit`, and `bash`. | A headless run can complete at least one tool-using turn and continue until model completion or current-turn abort. | Complete |
+| 4 | Persisted branching sessions | Persist the headless loop into resumable tree-shaped sessions. | Loop state and transcript events are stable enough to serialize. | Session storage under the Focus config root with create/resume/fork/switch/navigation semantics. | A session can be created, resumed, forked, and navigated without requiring the TUI. | Complete |
+| 5 | TUI | Make the Bubble Tea interface the primary v1 user experience. | Headless agent and session APIs are usable without UI dependencies. | Bubble Tea/Lip Gloss/Bubbles TUI for prompt entry, streaming output, tool status, and session/tree interaction. | A user can authenticate if needed, run an agent session, observe streaming/tool activity, and navigate persisted branches from the TUI. | Complete |
 
 ## Cross-Subsystem Readiness and Dependencies
 
@@ -33,7 +33,7 @@ The following list is the single authoritative deferred set for currently captur
 1. **WebSocket transport** — v1 is SSE-only for the Codex Responses provider.
 2. **Session compaction** — v1 persists branching sessions, but transcript compaction and related summarization policies are post-v1.
 3. **API-key fallback** — v1 uses ChatGPT-subscription Codex OAuth/PKCE, not an API-key authentication path.
-4. **Print/JSON mode** — non-interactive print and structured JSON output modes are post-v1.
+4. **Permission/approval/sandbox system** — user permission dialogs, tool execution sandbox policies, or command authorization workflows are post-v1.
 5. **RPC mode** — long-running external RPC/server integration is post-v1.
 6. **SDK mode** — embeddable library/SDK surfaces are post-v1.
 7. **Second provider/auth mechanism** — additional providers or alternate first-class auth mechanisms are post-v1.
@@ -57,7 +57,7 @@ When a later design doc proposes new scope or moves work across the v1 boundary:
 
 ## Evidence Footer
 
-This roadmap reflects the current design set: `00-overview.md` through `07-tui-bubbletea.md`. The milestone sequence matches the forced build order: auth gate -> single Responses call -> loop+tools -> persisted branching sessions -> TUI. The canonical deferred list includes WebSocket transport, compaction, API-key fallback, print/JSON mode, RPC mode, SDK mode, and second provider/auth mechanism, consistent with the captured v1 boundary decisions.
+This roadmap reflects the current design set: `00-overview.md` through `07-tui-bubbletea.md`. The milestone sequence matches the forced build order: auth gate -> single Responses call -> loop+tools -> persisted branching sessions -> TUI. The canonical deferred list includes WebSocket transport, compaction, API-key fallback, permission/approval/sandbox system, RPC mode, SDK mode, and second provider/auth mechanism, consistent with the captured v1 boundary decisions.
 
 ## Open Questions / Deferred
 

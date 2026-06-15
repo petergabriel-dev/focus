@@ -209,6 +209,6 @@ TUI tests should focus on state transitions and rendering contracts without runn
 
 - Exact application-facing agent/session interface names are deferred to implementation.
 - Queueing user follow-ups while a run is active is deferred.
-- Print/JSON, RPC, SDK, WebSocket, API-key fallback, compaction, second provider/auth, and TypeScript extensibility are deferred.
+- Deferred: See the [canonical deferred list](08-roadmap-deferred.md).
 - Rich editor features such as `@` file references, path completion, images, shell prefixes, and advanced autocomplete are deferred unless prioritized for v1.
 - Exact model/settings/login command availability depends on the surrounding application/auth design.

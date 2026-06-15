@@ -185,7 +185,7 @@ func (m *Model) updateViewportContent() {
 			// Thinking block
 			if item.thinking != "" {
 				if m.thinkingCollapsed {
-					sb.WriteString(styleThinkingHeader.Render("▸ [Thinking (collapsed - Shift+Tab/Ctrl+T to expand)]"))
+					sb.WriteString(styleThinkingHeader.Render("▸ [Thinking (collapsed - Ctrl+T to expand)]"))
 					sb.WriteString("\n")
 				} else {
 					sb.WriteString(styleThinkingHeader.Render("▾ [Thinking]"))

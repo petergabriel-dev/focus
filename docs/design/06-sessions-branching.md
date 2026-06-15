@@ -4,7 +4,7 @@
 
 Focus v1 will persist sessions as branching trees of message nodes. This is in scope for v1 because the agent should let a user resume work, inspect prior turns, fork from an earlier point, and switch among alternatives without losing the original path.
 
-Focus is a Go coding agent inspired by Pi, not a 1:1 clone. The design below will use Pi's session model as evidence, but it will define a Focus-native storage contract under `~/.config/focus/`. Print/JSON, RPC, and SDK modes remain deferred, so the session store should be UI-independent and callable from the headless agent core and future frontends.
+Focus is a Go coding agent inspired by Pi, not a 1:1 clone. The design below will use Pi's session model as evidence, but it will define a Focus-native storage contract under `~/.config/focus/`. The session store is UI-independent and callable from the headless agent core and all frontends. Deferred features are tracked in the [canonical deferred list](08-roadmap-deferred.md).
 
 Compaction is deferred. v1 should store complete message/tool-result history and build context by walking the selected branch.
 
@@ -278,4 +278,4 @@ The TUI may render tree navigation, branch labels, and resume pickers, but these
 - Confirm exact schema names, id formats, timestamp precision, and atomic-write policy during implementation.
 - Decide whether forked sessions preserve source node ids or remap ids with source metadata.
 - Decide whether v1 UI exposes clone and bookmarks, or only create/resume/fork/switch/navigate.
-- Compaction, branch summaries, print/JSON mode, RPC mode, and SDK mode are deferred.
+- Deferred: See the [canonical deferred list](08-roadmap-deferred.md).

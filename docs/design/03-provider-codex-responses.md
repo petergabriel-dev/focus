@@ -2,7 +2,7 @@
 
 ## Purpose and scope
 
-Focus v1 will implement its first model provider in `internal/provider` as a Codex Responses-over-SSE client. The provider will use Codex ChatGPT-subscription OAuth credentials from `internal/auth`; API-key fallback will remain deferred (Captured Pi notes 7-13, 25). v1 will be SSE-only, and WebSocket transport will remain deferred (Captured Pi notes 26-30).
+Focus v1 will implement its first model provider in `internal/provider` as a Codex Responses-over-SSE client. The provider will use Codex ChatGPT-subscription OAuth credentials from `internal/auth`. Deferred features are tracked in the [canonical deferred list](08-roadmap-deferred.md). TypeScript extensibility compatibility is a non-goal for Focus.
 
 The protocol reference is Pi `@earendil-works/pi-ai` version `0.78.1`, which exports `./openai-codex-responses` (`../pi/packages/ai/package.json:1-38`).
 
@@ -166,4 +166,4 @@ The provider API may leave room for a future transport option, but v1 behavior s
 
 - Confirm the exact Focus provider interface type names during implementation.
 - Decide whether `accountId` derivation belongs exclusively in `internal/auth` or may be duplicated as a provider fallback.
-- Deferred: WebSocket transport, API-key fallback, second provider/auth mechanism, and TypeScript extensibility compatibility.
+- Deferred: See the [canonical deferred list](08-roadmap-deferred.md).

@@ -4,7 +4,7 @@
 
 focus will be a new Go coding agent inspired by pi's coding-agent, not a 1:1 port. pi is useful evidence for the v1 subsystem set: its coding-agent package describes read/bash/edit/write tools and session management, while the package README describes built-in tools, modes, sessions/branching, provider/auth model, and TypeScript extensibility surfaces. pi's AI package also exposes OpenAI Codex Responses and OAuth modules. focus should copy the shape of the core workflow, but should not port pi-specific TypeScript extensibility surfaces such as extensions, skills, prompt templates, themes, Pi packages, or runtime TS loading. *(Sources: `../pi/packages/coding-agent/package.json`, `../pi/packages/coding-agent/README.md`, `../pi/packages/ai/package.json`; Captured Pi notes 1-3.)*
 
-v1 will include Codex ChatGPT-subscription OAuth/PKCE authentication, a Responses-over-SSE provider, a multi-turn agent loop, all four tools (`read`, `write`, `edit`, `bash`), persisted branching sessions, and a Bubble Tea terminal UI. API-key fallback, WebSocket transport, session compaction, and pi-compatible TS extension surfaces are deferred. *(Captured Pi notes 7-20, 25-30.)*
+v1 will include Codex ChatGPT-subscription OAuth/PKCE authentication, a Responses-over-SSE provider, a multi-turn agent loop, all four tools (`read`, `write`, `edit`, `bash`), persisted branching sessions, and a Bubble Tea terminal UI. Deferred features (such as API-key fallback, WebSocket transport, and session compaction) are tracked in the [canonical deferred list](08-roadmap-deferred.md). TypeScript extensibility compatibility is a non-goal for Focus.
 
 ## Proposed Module Path
 
@@ -119,7 +119,7 @@ The build order should remain:
 - [x] Confirm the final Go module path before the first build/release. (Resolved: github.com/petergabriel-dev/focus)
 - Confirm the exact package layout once the initial module exists.
 - Confirm the exact `~/.config/focus/` file names and schemas during auth/session design.
-- Deferred: API-key fallback, WebSocket transport, session compaction, print/JSON mode, RPC mode, SDK mode, second provider/auth mechanism, and pi TypeScript extensibility compatibility.
+- Deferred: See the [canonical deferred list](08-roadmap-deferred.md).
 
 ## Evidence Footer
 
