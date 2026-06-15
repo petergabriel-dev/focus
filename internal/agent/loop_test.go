@@ -847,3 +847,64 @@ data: {"type": "response.completed", "response": {"id": "resp_turn", "status": "
 	}
 }
 
+func TestUsageExhaustedErrorNoPersistence(t *testing.T) {
+	store := NewMemorySessionStore()
+
+	err := store.AppendNode(Message{
+		ID:        "node_1",
+		Role:      "user",
+		CreatedAt: time.Now(),
+		Content: []ContentPart{
+			{Type: PartText, Text: "Initial prompt"},
+		},
+		Status: StatusComplete,
+	})
+	if err != nil {
+		t.Fatalf("failed to append initial node: %v", err)
+	}
+	_ = store.UpdateHead("main", "node_1")
+
+	exhaustedErr := &provider.UsageExhausted{
+		Message:  "You have hit your ChatGPT usage limit. Resets at 2026-06-15T19:00:00Z.",
+		PlanType: "pro",
+		ResetsAt: "2026-06-15T19:00:00Z",
+	}
+
+	prov := &mockExhaustedProvider{
+		err: exhaustedErr,
+	}
+	reg := &mockToolRegistry{}
+	sink := &mockEventSink{}
+	prompt := NewDefaultSystemPromptSource()
+
+	agent := NewAgent(prov, reg, store, prompt, sink, nil, nil)
+	agent.Model = provider.Model{ID: "gpt-5.4"}
+
+	runErr := agent.Run(context.Background(), "main", "hello key", 1)
+	if runErr == nil {
+		t.Fatal("expected error, got nil")
+	}
+
+	if runErr.Error() != exhaustedErr.Error() {
+		t.Errorf("expected UsageExhausted error, got: %v", runErr)
+	}
+
+	rawCtx, err := store.LoadRawBranchContext("main")
+	if err != nil {
+		t.Fatalf("LoadRawBranchContext failed: %v", err)
+	}
+
+	for _, n := range rawCtx {
+		if n.Role == "assistant" {
+			t.Error("expected no assistant node to be persisted, but found one")
+		}
+	}
+}
+
+type mockExhaustedProvider struct {
+	err error
+}
+
+func (m *mockExhaustedProvider) Stream(ctx context.Context, req *provider.Request) (*provider.Stream, error) {
+	return nil, m.err
+}

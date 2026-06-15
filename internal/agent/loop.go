@@ -347,6 +347,10 @@ func (a *Agent) Run(ctx context.Context, branchID string, userInput string, maxT
 				a.sink.Emit(AgentEvent{Type: "tool_call_end", Payload: ev.ToolCall})
 
 			case provider.EventError:
+				if _, isExhausted := ev.Error.(*provider.UsageExhausted); isExhausted {
+					a.sink.Emit(AgentEvent{Type: "error", Payload: ev.Error.Error()})
+					return ev.Error
+				}
 				asstMsg.Status = StatusError
 				if appendErr := a.store.AppendNode(asstMsg); appendErr != nil {
 					a.sink.Emit(AgentEvent{Type: "error", Payload: fmt.Sprintf("persistence failure: %v", appendErr)})
@@ -361,6 +365,10 @@ func (a *Agent) Run(ctx context.Context, branchID string, userInput string, maxT
 		// Finalize stream message
 		finalMsg, streamErr := stream.Result()
 		if streamErr != nil {
+			if _, isExhausted := streamErr.(*provider.UsageExhausted); isExhausted {
+				a.sink.Emit(AgentEvent{Type: "error", Payload: streamErr.Error()})
+				return streamErr
+			}
 			asstMsg.Status = StatusError
 			if appendErr := a.store.AppendNode(asstMsg); appendErr != nil {
 				a.sink.Emit(AgentEvent{Type: "error", Payload: fmt.Sprintf("persistence failure: %v", appendErr)})

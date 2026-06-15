@@ -115,6 +115,11 @@ func (r *JSONLRenderer) Render(ev UIEvent) error {
 			event.Message = "unknown error"
 		}
 
+	case ExhaustedMsg:
+		event.Type = "result"
+		event.Status = "error"
+		event.Message = m.Message
+
 	case AbortedMsg:
 		event.Type = "result"
 		event.Status = "aborted"

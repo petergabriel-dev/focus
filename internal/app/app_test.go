@@ -523,3 +523,66 @@ data: {"type": "response.completed", "response": {"id": "resp_123", "status": "c
 		t.Errorf("expected FirstKeptNodeID msg_3, got: %s", lastNode.FirstKeptNodeID)
 	}
 }
+
+func TestApp_UsageExhaustedPropagation(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "focus-app-exhausted-prop-test")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	setupMockAuth(t, tempDir)
+
+	mgr := session.NewManager(filepath.Join(tempDir, "sessions"), nil, nil)
+	sessionID, _ := mgr.Create(tempDir, "test-session")
+	app := NewApp(mgr, tempDir)
+	_ = app.ResumeSession(sessionID)
+
+	exhaustedErr := &provider.UsageExhausted{
+		Message:  "Usage limit hit",
+		PlanType: "pro",
+		ResetsAt: "2026-06-15T19:00:00Z",
+	}
+
+	app.newAgentFunc = func(prov any, reg any, store agent.SessionStore, prompt agent.SystemPromptSource, sink agent.EventSink) agentRunner {
+		return &customErrorRunner{err: exhaustedErr}
+	}
+
+	ch, err := app.StartTurn(context.Background(), "test prompt")
+	if err != nil {
+		t.Fatalf("StartTurn failed: %v", err)
+	}
+
+	var events []UIEvent
+	for ev := range ch {
+		events = append(events, ev)
+	}
+
+	if len(events) == 0 {
+		t.Fatalf("expected events, got 0")
+	}
+
+	lastEvent := events[len(events)-1]
+	exhaustedMsg, ok := lastEvent.(ExhaustedMsg)
+	if !ok {
+		t.Fatalf("expected ExhaustedMsg, got %+v", lastEvent)
+	}
+
+	if exhaustedMsg.Message != "Usage limit hit" {
+		t.Errorf("expected message 'Usage limit hit', got %q", exhaustedMsg.Message)
+	}
+	if exhaustedMsg.PlanType != "pro" {
+		t.Errorf("expected plan 'pro', got %q", exhaustedMsg.PlanType)
+	}
+	if exhaustedMsg.ResetsAt != "2026-06-15T19:00:00Z" {
+		t.Errorf("expected resetsAt '2026-06-15T19:00:00Z', got %q", exhaustedMsg.ResetsAt)
+	}
+}
+
+type customErrorRunner struct {
+	err error
+}
+
+func (c *customErrorRunner) Run(ctx context.Context, branchID string, userInput string, maxTurnSteps int) error {
+	return c.err
+}

@@ -192,6 +192,9 @@ func determineExitCode(runCtx context.Context, finalEvent UIEvent) int {
 	case RunFinishedMsg:
 		return 0
 
+	case ExhaustedMsg:
+		return 5
+
 	case AbortedMsg:
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) ||
 			strings.Contains(m.Reason, "max turns exceeded") ||

@@ -70,6 +70,14 @@ func (r *TextRenderer) Render(ev UIEvent) error {
 		_, err := fmt.Fprintf(r.stderr, "\nError: %s\n", errStr)
 		return err
 
+	case ExhaustedMsg:
+		if r.hasRenderedResult {
+			return nil
+		}
+		r.hasRenderedResult = true
+		_, err := fmt.Fprintf(r.stderr, "\nError: %s\n", m.Message)
+		return err
+
 	case AbortedMsg:
 		if r.hasRenderedResult {
 			return nil

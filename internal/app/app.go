@@ -62,6 +62,14 @@ type RunErrorMsg struct {
 
 func (RunErrorMsg) isUIEvent() {}
 
+type ExhaustedMsg struct {
+	Message  string
+	PlanType string
+	ResetsAt string
+}
+
+func (ExhaustedMsg) isUIEvent() {}
+
 type AbortedMsg struct {
 	Reason string
 }
@@ -246,6 +254,12 @@ func (a *App) StartTurn(ctx context.Context, userInput string) (<-chan UIEvent, 
 			var appEv UIEvent
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				appEv = AbortedMsg{Reason: err.Error()}
+			} else if usageErr, ok := err.(*provider.UsageExhausted); ok {
+				appEv = ExhaustedMsg{
+					Message:  usageErr.Message,
+					PlanType: usageErr.PlanType,
+					ResetsAt: usageErr.ResetsAt,
+				}
 			} else {
 				appEv = RunErrorMsg{Error: err}
 			}
