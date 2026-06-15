@@ -188,3 +188,13 @@ func (s *Settings) Save() error {
 
 	return os.Rename(tmpPath, path)
 }
+
+// KeysPath returns the path to the keys.json file within the config root.
+// It ensures that the parent directory (config root) exists with 0700 permissions.
+func KeysPath() (string, error) {
+	dir, err := Dir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "keys.json"), nil
+}
