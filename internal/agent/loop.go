@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/petergabriel-dev/focus/internal/config"
 	"github.com/petergabriel-dev/focus/internal/provider"
 	"github.com/petergabriel-dev/focus/internal/tools"
 )
@@ -125,9 +126,44 @@ func (a *Agent) Run(ctx context.Context, branchID string, userInput string, maxT
 		return fmt.Errorf("load branch context: %w", err)
 	}
 
+	// Check if compaction is enabled and if we should auto-compact
+	settings, err := config.LoadSettings()
+	if err == nil && settings.Compaction.Enabled && a.Model.ContextWindow > 0 {
+		totalTokens := 0
+		for _, msg := range contextMessages {
+			totalTokens += EstimateMessageTokens(msg)
+		}
+
+		limit := a.Model.ContextWindow - settings.Compaction.ReserveTokens
+		if totalTokens > limit {
+			clock := a.clock
+			if clock == nil {
+				clock = time.Now
+			}
+			idGen := a.idGen
+			if idGen == nil {
+				idGen = defaultIDGen
+			}
+			compactionErr := Compact(ctx, a.provider, a.store, branchID, settings.Compaction, a.Model, "Auto-compaction of history", idGen, clock)
+			if compactionErr != nil {
+				return fmt.Errorf("auto-compaction failed: %w", compactionErr)
+			}
+
+			// Reload branch context after compaction
+			contextMessages, err = a.store.LoadBranchContext(branchID)
+			if err != nil {
+				return fmt.Errorf("load branch context after auto-compaction: %w", err)
+			}
+		}
+	}
+
+	rawMessages, err := a.store.LoadRawBranchContext(branchID)
+	if err != nil {
+		return fmt.Errorf("load raw branch context: %w", err)
+	}
 	var headNodeID string
-	if len(contextMessages) > 0 {
-		headNodeID = contextMessages[len(contextMessages)-1].ID
+	if len(rawMessages) > 0 {
+		headNodeID = rawMessages[len(rawMessages)-1].ID
 	}
 
 	turnID := a.idGen()

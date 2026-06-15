@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -735,3 +738,112 @@ data: {"type": "response.completed", "response": {"id": "resp_1", "status": "com
 		t.Errorf("expected provider Request.ReasoningEffort to be 'low', got %q", prov.calls[0].ReasoningEffort)
 	}
 }
+
+func TestAgent_AutoCompaction(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "focus-agent-autocompact-test")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	t.Setenv("XDG_CONFIG_HOME", tempDir)
+
+	// Setup settings file with compaction enabled
+	configDir := filepath.Join(tempDir, "focus")
+	if err := os.MkdirAll(configDir, 0755); err != nil {
+		t.Fatalf("failed to create config dir: %v", err)
+	}
+	settingsPath := filepath.Join(configDir, "settings.json")
+	settingsData := `{
+		"compaction": {
+			"enabled": true,
+			"reserveTokens": 1000,
+			"keepRecentTokens": 6
+		}
+	}`
+	if err := os.WriteFile(settingsPath, []byte(settingsData), 0644); err != nil {
+		t.Fatalf("failed to write settings: %v", err)
+	}
+
+	// Setup memory session store with messages that exceed token limit
+	store := NewMemorySessionStore()
+	nodes := []Message{
+		{ID: "msg_1", ParentID: "", TurnID: "t1", Role: "user", Content: []ContentPart{{Type: PartText, Text: "User request 1"}}},
+		{ID: "msg_2", ParentID: "msg_1", TurnID: "t1", Role: "assistant", Content: []ContentPart{{Type: PartText, Text: "Assistant response 1"}}},
+		{ID: "msg_3", ParentID: "msg_2", TurnID: "t2", Role: "user", Content: []ContentPart{{Type: PartText, Text: "User request 2"}}},
+		{ID: "msg_4", ParentID: "msg_3", TurnID: "t2", Role: "assistant", Content: []ContentPart{{Type: PartText, Text: "Assistant response 2"}}},
+	}
+	for _, n := range nodes {
+		_ = store.AppendNode(n)
+	}
+	_ = store.UpdateHead("main", "msg_4")
+
+	// Set up provider mock that returns the summary
+	fixtureCompaction := `data: {"type": "response.created", "response": {"id": "resp_compact"}}
+
+data: {"type": "response.output_item.added", "item": {"type": "message"}}
+
+data: {"type": "response.output_text.delta", "delta": "Compact summary of turn 1"}
+
+data: {"type": "response.output_item.done", "item": {"type": "message"}}
+
+data: {"type": "response.completed", "response": {"id": "resp_compact", "status": "completed"}}
+`
+
+	fixtureTurnResponse := `data: {"type": "response.created", "response": {"id": "resp_turn"}}
+
+data: {"type": "response.output_item.added", "item": {"type": "message"}}
+
+data: {"type": "response.output_text.delta", "delta": "Hello client"}
+
+data: {"type": "response.output_item.done", "item": {"type": "message"}}
+
+data: {"type": "response.completed", "response": {"id": "resp_turn", "status": "completed"}}
+`
+
+	prov := &mockProvider{
+		fixtures: []string{fixtureCompaction, fixtureTurnResponse},
+	}
+	reg := &mockToolRegistry{}
+	sink := &mockEventSink{}
+	prompt := NewDefaultSystemPromptSource()
+
+	clockVal := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	fakeClock := func() time.Time { return clockVal }
+	idCounter := 0
+	fakeIDGen := func() string {
+		idCounter++
+		return fmt.Sprintf("id_%d", idCounter)
+	}
+
+	agent := NewAgent(prov, reg, store, prompt, sink, fakeClock, fakeIDGen)
+	agent.Model = provider.Model{
+		ID:            "gpt-5.4",
+		ContextWindow: 1008, // TotalTokens (9) > 1008 - 1000 (8) => should trigger auto-compaction
+	}
+
+	err = agent.Run(context.Background(), "main", "new message", 1)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// Verify that the compaction node was created
+	rawCtx, err := store.LoadRawBranchContext("main")
+	if err != nil {
+		t.Fatalf("LoadRawBranchContext failed: %v", err)
+	}
+
+	compactionNodeFound := false
+	for _, n := range rawCtx {
+		if n.Role == RoleCompaction {
+			compactionNodeFound = true
+			if n.FirstKeptNodeID != "msg_3" {
+				t.Errorf("expected FirstKeptNodeID msg_3, got %s", n.FirstKeptNodeID)
+			}
+		}
+	}
+	if !compactionNodeFound {
+		t.Error("expected compaction node to be found in raw context, but was not created")
+	}
+}
+
