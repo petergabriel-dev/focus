@@ -31,7 +31,7 @@ The build order is fixed. Each milestone should leave behind a thin, verifiable 
 The following list is the single authoritative deferred set for currently captured v1 decisions. Later design docs should link here instead of restating this list.
 
 1. **WebSocket transport** — v1 is SSE-only for the Codex Responses provider.
-2. **Session compaction** — v1 persists branching sessions, but transcript compaction and related summarization policies are post-v1.
+2. **Session compaction** — [Completed] Session compaction is fully implemented with safe turn cut points, prefix-history parallel summarization, manual compact triggers, and auto-compaction.
 3. **API-key fallback** — v1 uses ChatGPT-subscription Codex OAuth/PKCE, not an API-key authentication path.
 4. **Permission/approval/sandbox system** — user permission dialogs, tool execution sandbox policies, or command authorization workflows are post-v1.
 5. **RPC mode** — long-running external RPC/server integration is post-v1.

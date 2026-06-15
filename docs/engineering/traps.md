@@ -57,3 +57,8 @@ This document logs pitfalls, toolchain quirks, and external system risks for dev
 - **Trap**: The `bash` tool executes shell commands. In TUI mode, the developer has interactive visibility and control. In print mode (`-p` / `--print`), the runner executes unattended; there is no human confirmation prompt before tool execution.
 - **Mitigation/Remedy**: Callers executing Focus headlessly (e.g., in CI/CD pipelines, automated scripts) MUST run the process within a sandboxed environment (such as a Docker container, microVM, or restricted system user account) with bounded resources, read-only volumes where possible, and strictly restricted network access. Never run unattended print runs with root privileges or directly on production environments.
 
+## Session Compaction Traps
+- **Compaction Node Bypass**: When resolving the parent ID for a new user message or assistant message, using the last message of the reconstructed context (`LoadBranchContext`) will completely bypass and orphan the compaction node. Always resolve the parent ID using the actual head node ID of the branch from the raw context (`LoadRawBranchContext`).
+- **SSE Streaming Mock Parsing**: Compactor mock provider fixtures must separate events with a double newline (`\n\n`) to parse as valid JSON. Missing double newlines will cause the SSE scanner to treat the entire fixture as a single chunk, failing to parse.
+- **Compaction Summary Role Mapping**: Because the provider client translates transcript messages using a hardcoded role switch in `BuildRequest`, a synthetic summary message must be explicitly mapped to `"role": "system"` in `internal/provider/codex.go` to avoid being ignored.
+

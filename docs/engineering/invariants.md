@@ -48,3 +48,10 @@ This document defines absolute guarantees and invariants maintained across the `
   - `2`: Usage / bad CLI arguments.
   - `3`: Authentication required.
   - `4`: Runaway cap hit (max-turns or timeout reached).
+
+## Session Compaction
+- **No History Mutation**: Compaction MUST NOT delete, mutate, or reorder existing nodes in `nodes.jsonl`. Full history stays on disk; compaction only changes what is sent to the provider.
+- **Append Durability**: Compaction nodes follow the existing crash-ordering invariant — write/fsync the node line in `nodes.jsonl` -> atomically replace `branches.json`. A crash yields at worst an orphan node, never a dangling head.
+- **Branch Locality**: Context reconstruction stays a per-leaf `ParentID` walk. A compaction node only affects its own descendants; sibling branches or forks of earlier nodes must be unaffected.
+- **Turn-Boundary Safety**: Compaction cut points must only be placed on turn boundaries (user or assistant message). A compaction cut point must never split a tool call and its corresponding tool result.
+- **Head Node Parenting**: The next message appended after a compaction node must point to the compaction node as its direct parent, not to the pre-compaction head node.
