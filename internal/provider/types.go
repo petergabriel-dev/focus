@@ -28,6 +28,7 @@ type Model struct {
 	BaseURL          string
 	Reasoning        bool
 	ThinkingLevelMap map[string]*string
+	ContextWindow    int
 }
 
 func stringPtr(s string) *string {
@@ -37,36 +38,40 @@ func stringPtr(s string) *string {
 // Four subscription models as variables
 var (
 	ModelGPT53CodexSpark = Model{
-		ID:        "gpt-5.3-codex-spark",
-		BaseURL:   "https://chatgpt.com/backend-api",
-		Reasoning: true,
+		ID:            "gpt-5.3-codex-spark",
+		BaseURL:       "https://chatgpt.com/backend-api",
+		Reasoning:     true,
+		ContextWindow: 128000,
 		ThinkingLevelMap: map[string]*string{
 			"off":   nil,
 			"xhigh": stringPtr("xhigh"),
 		},
 	}
 	ModelGPT54 = Model{
-		ID:        "gpt-5.4",
-		BaseURL:   "https://chatgpt.com/backend-api",
-		Reasoning: true,
+		ID:            "gpt-5.4",
+		BaseURL:       "https://chatgpt.com/backend-api",
+		Reasoning:     true,
+		ContextWindow: 1000000,
 		ThinkingLevelMap: map[string]*string{
 			"off":   nil,
 			"xhigh": stringPtr("xhigh"),
 		},
 	} // default
 	ModelGPT54Mini = Model{
-		ID:        "gpt-5.4-mini",
-		BaseURL:   "https://chatgpt.com/backend-api",
-		Reasoning: true,
+		ID:            "gpt-5.4-mini",
+		BaseURL:       "https://chatgpt.com/backend-api",
+		Reasoning:     true,
+		ContextWindow: 400000,
 		ThinkingLevelMap: map[string]*string{
 			"off":   nil,
 			"xhigh": stringPtr("xhigh"),
 		},
 	}
 	ModelGPT55 = Model{
-		ID:        "gpt-5.5",
-		BaseURL:   "https://chatgpt.com/backend-api",
-		Reasoning: true,
+		ID:            "gpt-5.5",
+		BaseURL:       "https://chatgpt.com/backend-api",
+		Reasoning:     true,
+		ContextWindow: 1000000,
 		ThinkingLevelMap: map[string]*string{
 			"off":   nil,
 			"xhigh": stringPtr("xhigh"),
@@ -91,7 +96,11 @@ func ModelByID(id string) (Model, bool) {
 	case ModelGPT55.ID:
 		return ModelGPT55, true
 	default:
-		return Model{}, false
+		return Model{
+			ID:            id,
+			BaseURL:       "https://chatgpt.com/backend-api",
+			ContextWindow: 128000, // Safe default for unknown models
+		}, false
 	}
 }
 

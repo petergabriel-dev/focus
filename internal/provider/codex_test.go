@@ -271,6 +271,9 @@ func TestThinkingLevels(t *testing.T) {
 		if !m.Reasoning {
 			t.Errorf("Expected gpt-5.4 to support reasoning")
 		}
+		if m.ContextWindow != 1000000 {
+			t.Errorf("Expected ContextWindow 1000000, got %d", m.ContextWindow)
+		}
 
 		m55, found := ModelByID("gpt-5.5")
 		if !found {
@@ -279,10 +282,32 @@ func TestThinkingLevels(t *testing.T) {
 		if m55.ID != "gpt-5.5" {
 			t.Errorf("Expected model ID to be gpt-5.5, got %s", m55.ID)
 		}
+		if m55.ContextWindow != 1000000 {
+			t.Errorf("Expected ContextWindow 1000000, got %d", m55.ContextWindow)
+		}
 
-		_, found = ModelByID("non-existent-model")
+		mSpark, found := ModelByID("gpt-5.3-codex-spark")
+		if !found {
+			t.Fatal("Expected gpt-5.3-codex-spark to be found")
+		}
+		if mSpark.ContextWindow != 128000 {
+			t.Errorf("Expected ContextWindow 128000, got %d", mSpark.ContextWindow)
+		}
+
+		mMini, found := ModelByID("gpt-5.4-mini")
+		if !found {
+			t.Fatal("Expected gpt-5.4-mini to be found")
+		}
+		if mMini.ContextWindow != 400000 {
+			t.Errorf("Expected ContextWindow 400000, got %d", mMini.ContextWindow)
+		}
+
+		mUnknown, found := ModelByID("non-existent-model")
 		if found {
 			t.Error("Expected non-existent-model not to be found")
+		}
+		if mUnknown.ContextWindow != 128000 {
+			t.Errorf("Expected fallback ContextWindow 128000, got %d", mUnknown.ContextWindow)
 		}
 	})
 
