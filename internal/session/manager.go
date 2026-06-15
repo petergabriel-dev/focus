@@ -178,14 +178,14 @@ func (m *Manager) ForkNewSession(srcID string, nodeID string) (string, error) {
 
 	now := m.clock()
 	session := SessionFile{
-		SchemaVersion:   SchemaVersion,
-		SessionID:       forkedID,
-		CreatedAt:       now,
-		UpdatedAt:       now,
-		WorkingDir:      srcStore.session.WorkingDir,
-		Name:            fmt.Sprintf("Fork of %s", srcStore.session.Name),
-		ActiveBranchID:  "main",
-		ActiveNodeID:    nodeID,
+		SchemaVersion:  SchemaVersion,
+		SessionID:      forkedID,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+		WorkingDir:     srcStore.session.WorkingDir,
+		Name:           fmt.Sprintf("Fork of %s", srcStore.session.Name),
+		ActiveBranchID: "main",
+		ActiveNodeID:   nodeID,
 		ForkedFrom: &ForkedFromInfo{
 			SourceSessionID: srcID,
 			SourceNodeID:    nodeID,

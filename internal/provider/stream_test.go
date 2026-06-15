@@ -297,4 +297,3 @@ data: {"type": "response.completed", "response": {"id": "resp_123", "status": "c
 		t.Errorf("Expected response ID 'resp_123', got %q", msg.ResponseID)
 	}
 }
-

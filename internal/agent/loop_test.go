@@ -731,4 +731,3 @@ data: {"type": "response.completed", "response": {"id": "resp_1", "status": "com
 		t.Errorf("expected provider Request.ReasoningEffort to be 'low', got %q", prov.calls[0].ReasoningEffort)
 	}
 }
-

@@ -402,7 +402,27 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 
-		case tea.KeyShiftTab, tea.KeyCtrlT:
+		case tea.KeyShiftTab:
+			model := m.app.ActiveModel()
+			levels := provider.SupportedThinkingLevels(model)
+			if len(levels) > 0 {
+				active := m.app.ActiveEffort()
+				idx := -1
+				for i, lvl := range levels {
+					if lvl == active {
+						idx = i
+						break
+					}
+				}
+				nextIdx := 0
+				if idx != -1 {
+					nextIdx = (idx + 1) % len(levels)
+				}
+				m.app.SetActiveEffort(levels[nextIdx])
+			}
+			return m, nil
+
+		case tea.KeyCtrlT:
 			m.thinkingCollapsed = !m.thinkingCollapsed
 			m.updateViewportContent()
 			return m, nil
@@ -667,7 +687,8 @@ func (m Model) View() string {
 
 	// 1. Header
 	modelName := m.app.ActiveModel().ID
-	headerText := fmt.Sprintf(" Focus v0.1.0 — Session: %s | Branch: %s | Model: %s", "active", m.activeBranch, modelName)
+	activeEffort := m.app.ActiveEffort()
+	headerText := fmt.Sprintf(" Focus v0.1.0 — Session: %s | Branch: %s | Model: %s | Effort: %s", "active", m.activeBranch, modelName, activeEffort)
 	sb.WriteString(styleHeader.Render(headerText))
 	sb.WriteString("\n\n")
 
@@ -705,7 +726,7 @@ func (m Model) View() string {
 	}
 
 	// 5. Footer
-	footerText := "Enter: Send | Shift+Enter: Newline | Esc: Abort | Shift+Tab: Toggle Thinking | Ctrl+O: Toggle Tool | Ctrl+L: Models | Ctrl+C: Quit"
+	footerText := "Enter: Send | Shift+Enter: Newline | Esc: Abort | Ctrl+T: Toggle Thinking | Shift+Tab: Cycle Effort | Ctrl+O: Toggle Tool | Ctrl+L: Models | Ctrl+C: Quit"
 	sb.WriteString(styleFooter.Render(footerText))
 
 	return sb.String()

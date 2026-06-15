@@ -217,17 +217,11 @@ func (a *App) StartTurn(ctx context.Context, userInput string) (<-chan UIEvent, 
 			} else {
 				appEv = RunErrorMsg{Error: err}
 			}
-			select {
-			case ch <- appEv:
-			case <-runCtx.Done():
-			}
+			ch <- appEv
 			return
 		}
 
-		select {
-		case ch <- RunFinishedMsg{}:
-		case <-runCtx.Done():
-		}
+		ch <- RunFinishedMsg{}
 	}()
 
 	return ch, nil

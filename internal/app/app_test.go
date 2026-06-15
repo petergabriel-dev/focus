@@ -51,7 +51,7 @@ func setupMockAuth(t *testing.T, tempDir string) {
 	creds := auth.Credentials{
 		Access:    "mock_access",
 		AccountID: "mock_account_id",
-		Expires:   time.Now().Add(1 * time.Hour).Unix() * 1000,
+		Expires:   time.Now().Add(1*time.Hour).Unix() * 1000,
 	}
 	if err := auth.Save(&creds); err != nil {
 		t.Fatalf("failed to save mock credentials: %v", err)

@@ -11,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/petergabriel-dev/focus/internal/app"
 	"github.com/petergabriel-dev/focus/internal/auth"
+	"github.com/petergabriel-dev/focus/internal/provider"
 	"github.com/petergabriel-dev/focus/internal/session"
 )
 
@@ -24,7 +25,7 @@ func setupTUIApp(t *testing.T) (*app.App, string) {
 	creds := auth.Credentials{
 		Access:    "mock_access",
 		AccountID: "mock_account_id",
-		Expires:   time.Now().Add(1 * time.Hour).Unix() * 1000,
+		Expires:   time.Now().Add(1*time.Hour).Unix() * 1000,
 	}
 	if err := auth.Save(&creds); err != nil {
 		t.Fatalf("failed to save mock credentials: %v", err)
@@ -263,18 +264,70 @@ func TestTUI_ThinkingDeltaAndToggle(t *testing.T) {
 		t.Error("expected thinking to be expanded by default")
 	}
 
-	newModel, _ = updatedModel.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	newModel, _ = updatedModel.Update(tea.KeyMsg{Type: tea.KeyCtrlT})
 	updatedModel = newModel.(Model)
 
 	if !updatedModel.thinkingCollapsed {
-		t.Error("expected thinking to be collapsed after Shift+Tab")
+		t.Error("expected thinking to be collapsed after Ctrl+T")
 	}
 
 	newModel, _ = updatedModel.Update(tea.KeyMsg{Type: tea.KeyCtrlT})
 	updatedModel = newModel.(Model)
 
 	if updatedModel.thinkingCollapsed {
-		t.Error("expected thinking to be expanded after Ctrl+T")
+		t.Error("expected thinking to be expanded after Ctrl+T again")
+	}
+}
+
+func TestTUI_ShiftTabCycleEffort(t *testing.T) {
+	a, tempDir := setupTUIApp(t)
+	defer os.RemoveAll(tempDir)
+
+	m := NewModel(a)
+
+	if a.ActiveEffort() != provider.ThinkingLevelMedium {
+		t.Errorf("expected default active effort to be medium, got %s", a.ActiveEffort())
+	}
+
+	// 1st Shift+Tab -> high
+	newModel, _ := m.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	m = newModel.(Model)
+	if a.ActiveEffort() != provider.ThinkingLevelHigh {
+		t.Errorf("expected active effort high, got %s", a.ActiveEffort())
+	}
+
+	// 2nd Shift+Tab -> xhigh
+	newModel, _ = m.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	m = newModel.(Model)
+	if a.ActiveEffort() != provider.ThinkingLevelXHigh {
+		t.Errorf("expected active effort xhigh, got %s", a.ActiveEffort())
+	}
+
+	// 3rd Shift+Tab -> minimal
+	newModel, _ = m.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	m = newModel.(Model)
+	if a.ActiveEffort() != provider.ThinkingLevelMinimal {
+		t.Errorf("expected active effort minimal, got %s", a.ActiveEffort())
+	}
+
+	// 4th Shift+Tab -> low
+	newModel, _ = m.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	m = newModel.(Model)
+	if a.ActiveEffort() != provider.ThinkingLevelLow {
+		t.Errorf("expected active effort low, got %s", a.ActiveEffort())
+	}
+
+	// 5th Shift+Tab -> medium
+	newModel, _ = m.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	m = newModel.(Model)
+	if a.ActiveEffort() != provider.ThinkingLevelMedium {
+		t.Errorf("expected active effort medium, got %s", a.ActiveEffort())
+	}
+
+	// Check view reflects effort
+	viewStr := m.View()
+	if !strings.Contains(viewStr, "Effort: medium") {
+		t.Errorf("expected header to contain 'Effort: medium', got: %q", viewStr)
 	}
 }
 
@@ -445,7 +498,3 @@ func TestTUI_ModelSelector(t *testing.T) {
 		t.Errorf("expected header to contain 'Model: gpt-5.4', got: %q", viewStr)
 	}
 }
-
-
-
-

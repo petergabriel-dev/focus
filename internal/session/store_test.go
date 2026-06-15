@@ -691,4 +691,3 @@ func TestSessionModelAndEffort(t *testing.T) {
 		t.Errorf("expected empty reasoning effort for compat session, got %q", compatStore.ReasoningEffort())
 	}
 }
-
