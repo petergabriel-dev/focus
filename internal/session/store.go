@@ -12,7 +12,7 @@ import (
 	"github.com/petergabriel-dev/focus/internal/agent"
 )
 
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 type IndexSession struct {
 	ID             string    `json:"id"`
@@ -118,8 +118,8 @@ func NewStore(dir string, clock func() time.Time) (*Store, error) {
 		return nil, fmt.Errorf("failed to parse session.json: %w", err)
 	}
 
-	if session.SchemaVersion != SchemaVersion {
-		return nil, fmt.Errorf("unknown schema version %d in session.json, expected %d", session.SchemaVersion, SchemaVersion)
+	if session.SchemaVersion != 1 && session.SchemaVersion != 2 {
+		return nil, fmt.Errorf("unknown schema version %d in session.json, expected 1 or 2", session.SchemaVersion)
 	}
 
 	// 2. Load nodes.jsonl
@@ -210,8 +210,8 @@ func NewStore(dir string, clock func() time.Time) (*Store, error) {
 		if err := json.Unmarshal(branchesData, &branches); err != nil {
 			return nil, fmt.Errorf("failed to parse branches.json: %w", err)
 		}
-		if branches.SchemaVersion != SchemaVersion {
-			return nil, fmt.Errorf("unknown schema version %d in branches.json, expected %d", branches.SchemaVersion, SchemaVersion)
+		if branches.SchemaVersion != 1 && branches.SchemaVersion != 2 {
+			return nil, fmt.Errorf("unknown schema version %d in branches.json, expected 1 or 2", branches.SchemaVersion)
 		}
 	}
 
@@ -646,8 +646,8 @@ func (s *Store) mirrorToIndex() error {
 		if err := json.Unmarshal(data, &index); err != nil {
 			return fmt.Errorf("failed to unmarshal index.json: %w", err)
 		}
-		if index.SchemaVersion != SchemaVersion {
-			return fmt.Errorf("unknown schema version %d in index.json, expected %d", index.SchemaVersion, SchemaVersion)
+		if index.SchemaVersion != 1 && index.SchemaVersion != 2 {
+			return fmt.Errorf("unknown schema version %d in index.json, expected 1 or 2", index.SchemaVersion)
 		}
 	} else if !os.IsNotExist(err) {
 		return err

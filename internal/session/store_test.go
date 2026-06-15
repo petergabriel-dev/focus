@@ -691,3 +691,107 @@ func TestSessionModelAndEffort(t *testing.T) {
 		t.Errorf("expected empty reasoning effort for compat session, got %q", compatStore.ReasoningEffort())
 	}
 }
+
+func TestStore_SchemaV2AndCompactionNode(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "focus-store-schema-v2")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	sessionsRoot := filepath.Join(tempDir, "sessions")
+	mgr := NewManager(sessionsRoot, nil, nil)
+
+	// 1. Create and verify v1 session
+	v1SessID := "sess_v1"
+	v1Dir := filepath.Join(sessionsRoot, v1SessID)
+	if err := os.MkdirAll(v1Dir, 0700); err != nil {
+		t.Fatalf("failed to create v1 dir: %v", err)
+	}
+	v1SessionJSON := `{"schemaVersion":1,"sessionId":"sess_v1","createdAt":"2026-06-11T12:00:00Z","updatedAt":"2026-06-11T12:00:00Z","workingDir":"/v1","name":"v1 session","activeBranchId":"main","activeNodeId":""}`
+	if err := os.WriteFile(filepath.Join(v1Dir, "session.json"), []byte(v1SessionJSON), 0600); err != nil {
+		t.Fatalf("failed to write v1 session.json: %v", err)
+	}
+	v1BranchesJSON := `{"schemaVersion":1,"activeBranchId":"main","branches":{"main":{"headNodeId":"","label":"main"}}}`
+	if err := os.WriteFile(filepath.Join(v1Dir, "branches.json"), []byte(v1BranchesJSON), 0600); err != nil {
+		t.Fatalf("failed to write v1 branches.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(v1Dir, "nodes.jsonl"), []byte(""), 0600); err != nil {
+		t.Fatalf("failed to write v1 nodes.jsonl: %v", err)
+	}
+
+	v1Store, err := mgr.Open(v1SessID)
+	if err != nil {
+		t.Fatalf("failed to open v1 session: %v", err)
+	}
+	if v1Store == nil {
+		t.Fatalf("v1 store is nil")
+	}
+
+	// 2. Create and verify v2 session with a compaction node
+	v2SessID, err := mgr.Create("/v2", "v2 session")
+	if err != nil {
+		t.Fatalf("failed to create v2 session: %v", err)
+	}
+
+	v2Store, err := mgr.Open(v2SessID)
+	if err != nil {
+		t.Fatalf("failed to open v2 session: %v", err)
+	}
+
+	// Append a normal node
+	msgNormal := agent.Message{
+		ID:        "msg_1",
+		ParentID:  "",
+		TurnID:    "turn_1",
+		Role:      "user",
+		CreatedAt: time.Now(),
+		Status:    agent.StatusComplete,
+	}
+	if err := v2Store.AppendNode(msgNormal); err != nil {
+		t.Fatalf("failed to append normal node: %v", err)
+	}
+
+	// Append a compaction node
+	msgCompaction := agent.Message{
+		ID:              "msg_compact",
+		ParentID:        "msg_1",
+		TurnID:          "turn_2",
+		Role:            agent.RoleCompaction,
+		CreatedAt:       time.Now(),
+		Status:          agent.StatusComplete,
+		Summary:         "This is a compaction summary",
+		FirstKeptNodeID: "msg_1",
+		TokensBefore:    1500,
+	}
+	if err := v2Store.AppendNode(msgCompaction); err != nil {
+		t.Fatalf("failed to append compaction node: %v", err)
+	}
+	if err := v2Store.UpdateHead("main", "msg_compact"); err != nil {
+		t.Fatalf("failed to update head to compaction node: %v", err)
+	}
+
+	// Reload store and check compaction node fields
+	reloadedStore, err := mgr.Open(v2SessID)
+	if err != nil {
+		t.Fatalf("failed to reload v2 store: %v", err)
+	}
+
+	compactNode, exists := reloadedStore.GetNode("msg_compact")
+	if !exists {
+		t.Fatalf("compaction node not found in reloaded store")
+	}
+
+	if compactNode.Role != agent.RoleCompaction {
+		t.Errorf("expected role %q, got %q", agent.RoleCompaction, compactNode.Role)
+	}
+	if compactNode.Summary != "This is a compaction summary" {
+		t.Errorf("expected summary %q, got %q", "This is a compaction summary", compactNode.Summary)
+	}
+	if compactNode.FirstKeptNodeID != "msg_1" {
+		t.Errorf("expected FirstKeptNodeID %q, got %q", "msg_1", compactNode.FirstKeptNodeID)
+	}
+	if compactNode.TokensBefore != 1500 {
+		t.Errorf("expected TokensBefore 1500, got %d", compactNode.TokensBefore)
+	}
+}

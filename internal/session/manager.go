@@ -96,8 +96,8 @@ func (m *Manager) Create(workingDir string, name string) (string, error) {
 		if err := json.Unmarshal(data, &index); err != nil {
 			return "", fmt.Errorf("failed to parse index.json: %w", err)
 		}
-		if index.SchemaVersion != SchemaVersion {
-			return "", fmt.Errorf("unknown schema version %d in index.json, expected %d", index.SchemaVersion, SchemaVersion)
+		if index.SchemaVersion != 1 && index.SchemaVersion != 2 {
+			return "", fmt.Errorf("unknown schema version %d in index.json, expected 1 or 2", index.SchemaVersion)
 		}
 	} else if !os.IsNotExist(err) {
 		return "", err
@@ -133,8 +133,8 @@ func (m *Manager) List() ([]IndexSession, error) {
 		return nil, fmt.Errorf("failed to parse index.json: %w", err)
 	}
 
-	if index.SchemaVersion != SchemaVersion {
-		return nil, fmt.Errorf("unknown schema version %d in index.json, expected %d", index.SchemaVersion, SchemaVersion)
+	if index.SchemaVersion != 1 && index.SchemaVersion != 2 {
+		return nil, fmt.Errorf("unknown schema version %d in index.json, expected 1 or 2", index.SchemaVersion)
 	}
 
 	return index.Sessions, nil

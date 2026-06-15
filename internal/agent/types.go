@@ -53,14 +53,19 @@ type ContentPart struct {
 }
 
 // Message represents a message node on a branching session transcript tree.
+const RoleCompaction = "compaction"
+
 type Message struct {
-	ID         string              `json:"id"`
-	ParentID   string              `json:"parentId,omitempty"`
-	TurnID     string              `json:"turnId"`
-	Role       string              `json:"role"` // "user", "assistant", "toolResult", "system"
-	CreatedAt  time.Time           `json:"createdAt"`
-	Content    []ContentPart       `json:"content"`
-	Usage      provider.Usage      `json:"usage,omitempty"`
-	StopReason provider.StopReason `json:"stopReason,omitempty"`
-	Status     MessageStatus       `json:"status"`
+	ID              string              `json:"id"`
+	ParentID        string              `json:"parentId,omitempty"`
+	TurnID          string              `json:"turnId"`
+	Role            string              `json:"role"` // "user", "assistant", "toolResult", "system", "compaction"
+	CreatedAt       time.Time           `json:"createdAt"`
+	Content         []ContentPart       `json:"content"`
+	Usage           provider.Usage      `json:"usage,omitempty"`
+	StopReason      provider.StopReason `json:"stopReason,omitempty"`
+	Status          MessageStatus       `json:"status"`
+	Summary         string              `json:"summary,omitempty"`
+	FirstKeptNodeID string              `json:"firstKeptNodeId,omitempty"`
+	TokensBefore    int                 `json:"tokensBefore,omitempty"`
 }
