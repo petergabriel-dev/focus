@@ -55,3 +55,10 @@ This document defines absolute guarantees and invariants maintained across the `
 - **Branch Locality**: Context reconstruction stays a per-leaf `ParentID` walk. A compaction node only affects its own descendants; sibling branches or forks of earlier nodes must be unaffected.
 - **Turn-Boundary Safety**: Compaction cut points must only be placed on turn boundaries (user or assistant message). A compaction cut point must never split a tool call and its corresponding tool result.
 - **Head Node Parenting**: The next message appended after a compaction node must point to the compaction node as its direct parent, not to the pre-compaction head node.
+
+## Fallback Authentication & Key Fallback
+- **Terminal-Only-Triggers-Fallback**: Only terminal usage limits (e.g. `429` status with terminal keywords/codes in payload) trigger fallback. Ephemeral/transient errors (standard rate limits or gateway errors) are retried internally with exponential backoff and never trigger the consent-gated fallback.
+- **Key File 0600 Permissions**: Stored API keys in `keys.json` must be restricted to mode `0600` (readable/writable by the owner only).
+- **This-Turn-Only Scope**: The fallback key selection applies to the current turn only. Once the turn completes (success, aborted, or error), the fallback credentials must be cleared, forcing the next turn to retry OAuth first.
+- **Headless No Silent Switch**: Headless print mode must never silently switch providers or billings. It must fail clean by default (exit code `5`), unless explicitly opted in via `--on-exhausted=<key-id>`.
+

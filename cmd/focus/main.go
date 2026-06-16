@@ -591,6 +591,7 @@ func printUsage() {
 	fmt.Println("  --effort <level>      Reasoning effort level override")
 	fmt.Println("  --max-turns <int>     Maximum number of turn steps (default 25)")
 	fmt.Println("  --timeout <duration>  Execution timeout limit (e.g. 5s, 2m)")
+	fmt.Println("  --on-exhausted <key>  Fallback API key to use on ChatGPT usage exhaustion")
 }
 
 func printAuthUsage() {
@@ -615,6 +616,7 @@ func printPrintUsage(w io.Writer) {
 	fmt.Fprintln(w, "  --effort <level>      Reasoning effort level override")
 	fmt.Fprintln(w, "  --max-turns <int>     Maximum number of turn steps (default 25)")
 	fmt.Fprintln(w, "  --timeout <duration>  Execution timeout limit (e.g. 5s, 2m)")
+	fmt.Fprintln(w, "  --on-exhausted <key>  Fallback API key to use on ChatGPT usage exhaustion")
 }
 
 func parsePrintFlags(args []string) (bool, *app.RunPrintOptions, int) {
@@ -638,6 +640,7 @@ func parsePrintFlags(args []string) (bool, *app.RunPrintOptions, int) {
 	effort := printFlags.String("effort", "", "")
 	maxTurns := printFlags.Int("max-turns", 25, "")
 	timeout := printFlags.Duration("timeout", 0, "")
+	onExhausted := printFlags.String("on-exhausted", "", "")
 
 	err := printFlags.Parse(args)
 	if err != nil {
@@ -650,13 +653,14 @@ func parsePrintFlags(args []string) (bool, *app.RunPrintOptions, int) {
 	}
 
 	opts := &app.RunPrintOptions{
-		Prompt:       prompt,
-		OutputFormat: *outputFormat,
-		ResumeID:     *resume,
-		Model:        *model,
-		Effort:       *effort,
-		MaxTurns:     *maxTurns,
-		Timeout:      *timeout,
+		Prompt:         prompt,
+		OutputFormat:   *outputFormat,
+		ResumeID:       *resume,
+		Model:          *model,
+		Effort:         *effort,
+		MaxTurns:       *maxTurns,
+		Timeout:        *timeout,
+		OnExhaustedKey: *onExhausted,
 	}
 	_ = pBool
 	_ = printBool

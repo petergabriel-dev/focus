@@ -100,6 +100,7 @@ type App struct {
 	newAgentFunc func(prov any, reg any, store agent.SessionStore, prompt agent.SystemPromptSource, sink agent.EventSink) agentRunner
 	maxTurns     int
 	httpClient   *http.Client
+	fallbackAuth provider.Auth
 }
 
 // NewApp creates a new App boundary instance.
@@ -111,6 +112,20 @@ func NewApp(sessMgr *session.Manager, workingDir string) *App {
 		activeEffort: provider.ThinkingLevelMedium,
 		maxTurns:     25,
 	}
+}
+
+// SetFallbackAuth sets the fallback credentials to be used instead of browser-based OAuth.
+func (a *App) SetFallbackAuth(auth provider.Auth) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.fallbackAuth = auth
+}
+
+// FallbackAuth returns the current fallback credentials, if any.
+func (a *App) FallbackAuth() provider.Auth {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.fallbackAuth
 }
 
 // ActiveModel returns the currently selected Codex Responses model.
@@ -206,13 +221,26 @@ func (a *App) StartTurn(ctx context.Context, userInput string) (<-chan UIEvent, 
 	}
 
 	// 1. Authenticate and build provider client
-	creds, err := auth.EnsureValid(runCtx)
-	if err != nil {
-		cancel()
-		return nil, err
-	}
+	var client *provider.CodexClient
+	var modelOverride *provider.Model
+	var effortOverride *provider.ThinkingLevel
 
-	client := provider.NewCodexClient(creds, nil)
+	if a.fallbackAuth != nil {
+		client = provider.NewCodexClient(a.fallbackAuth, a.httpClient)
+		if apiKey, ok := a.fallbackAuth.(*auth.APIKey); ok && apiKey.DefaultModel != "" {
+			m, _ := provider.ModelByID(apiKey.DefaultModel)
+			modelOverride = &m
+			clamped := provider.ClampThinkingLevel(m, a.activeEffort)
+			effortOverride = &clamped
+		}
+	} else {
+		creds, err := auth.EnsureValid(runCtx)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		client = provider.NewCodexClient(creds, a.httpClient)
+	}
 
 	// 2. Build tool registry with real OS components
 	fs := tools.RealFileSystem{}
@@ -233,6 +261,15 @@ func (a *App) StartTurn(ctx context.Context, userInput string) (<-chan UIEvent, 
 		realAgent.Model = a.activeModel
 		realAgent.ReasoningEffort = a.activeEffort
 		agRunner = realAgent
+	}
+
+	if realAgent, ok := agRunner.(*agent.Agent); ok {
+		if modelOverride != nil {
+			realAgent.Model = *modelOverride
+		}
+		if effortOverride != nil {
+			realAgent.ReasoningEffort = *effortOverride
+		}
 	}
 
 	activeBranch := a.store.ActiveBranchID()

@@ -122,6 +122,72 @@ func TestApp_StartTurn_EventsAndFinished(t *testing.T) {
 	}
 }
 
+func TestApp_StartTurn_FallbackModelOverride(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "focus-app-fallback-test")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	setupMockAuth(t, tempDir)
+
+	mgr := session.NewManager(filepath.Join(tempDir, "sessions"), nil, nil)
+	sessionID, err := mgr.Create(tempDir, "test-session")
+	if err != nil {
+		t.Fatalf("failed to create session: %v", err)
+	}
+
+	app := NewApp(mgr, tempDir)
+	if err := app.ResumeSession(sessionID); err != nil {
+		t.Fatalf("failed to resume session: %v", err)
+	}
+
+	// Set model and effort to something else first
+	app.SetActiveModel(provider.ModelGPT54)
+	app.SetActiveEffort(provider.ThinkingLevelHigh)
+
+	// Set a fallback auth with a default model that has limited/no effort support (or another model)
+	fallbackKey := &auth.APIKey{
+		Label:        "fallback-key",
+		Key:          "sk-test-12345",
+		Provider:     "openai",
+		DefaultModel: "gpt-5.3-codex-spark", // supports "off" and "xhigh" only
+	}
+	app.SetFallbackAuth(fallbackKey)
+
+	var capturedAgent *agent.Agent
+	app.newAgentFunc = func(prov any, reg any, store agent.SessionStore, prompt agent.SystemPromptSource, sink agent.EventSink) agentRunner {
+		// Use real agent so type assertion in StartTurn succeeds
+		ag := agent.NewAgent(prov.(agent.Provider), reg.(agent.ToolRegistry), store, prompt, sink, nil, nil)
+		capturedAgent = ag
+		return ag
+	}
+
+	ch, err := app.StartTurn(context.Background(), "test prompt")
+	if err != nil {
+		t.Fatalf("StartTurn failed: %v", err)
+	}
+	// Consume event channel to let StartTurn background goroutine complete
+	for range ch {
+	}
+
+	if capturedAgent == nil {
+		t.Fatal("expected agent to be created")
+	}
+
+	// The active model on the agent should have been overridden to DefaultModel
+	if capturedAgent.Model.ID != "gpt-5.3-codex-spark" {
+		t.Errorf("expected agent model to be overridden to gpt-5.3-codex-spark, got %s", capturedAgent.Model.ID)
+	}
+
+	// The active effort was set to ThinkingLevelHigh, but gpt-5.3-codex-spark only supports "off" and "xhigh".
+	// Clamping High: since High (index 4) is not supported, it searches forward/backward and should clamp to xhigh or off.
+	expectedClampedEffort := provider.ClampThinkingLevel(capturedAgent.Model, provider.ThinkingLevelHigh)
+	if capturedAgent.ReasoningEffort != expectedClampedEffort {
+		t.Errorf("expected reasoning effort to be clamped to %s, got %s", expectedClampedEffort, capturedAgent.ReasoningEffort)
+	}
+}
+
 func TestApp_StartTurn_Cancel(t *testing.T) {
 	tempDir, err := os.MkdirTemp("", "focus-app-cancel-test")
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/petergabriel-dev/focus/internal/agent"
 	"github.com/petergabriel-dev/focus/internal/app"
+	"github.com/petergabriel-dev/focus/internal/auth"
 	"github.com/petergabriel-dev/focus/internal/provider"
 )
 
@@ -42,6 +43,10 @@ type Model struct {
 	overlayCursor int
 	overlayItems  []string
 	activeBranch  string
+
+	lastPrompt    string
+	lastExhausted app.ExhaustedMsg
+	fallbackKeys  []*auth.APIKey
 }
 
 type transcriptItem struct {
@@ -67,6 +72,7 @@ const (
 	overlayModelSelector
 	overlayResumePicker
 	overlayBranchTree
+	overlayFallbackConsent
 )
 
 // NewModel initializes the TUI Model.
@@ -353,6 +359,43 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 					m.activeOverlay = overlayNone
 					return m, nil
+
+				case overlayFallbackConsent:
+					selectedOption := m.overlayItems[m.overlayCursor]
+					if selectedOption == "Decline Fallback" {
+						m.status = "error"
+						m.errorMessage = m.lastExhausted.Message
+						m.activeOverlay = overlayNone
+						m.app.SetFallbackAuth(nil)
+						return m, nil
+					}
+
+					var fallbackKey *auth.APIKey
+					for _, k := range m.fallbackKeys {
+						if k.Label == selectedOption {
+							fallbackKey = k
+							break
+						}
+					}
+
+					if fallbackKey != nil {
+						m.app.SetFallbackAuth(fallbackKey)
+						eventChan, err := m.app.StartTurn(context.Background(), m.lastPrompt)
+						if err != nil {
+							m.status = "error"
+							m.errorMessage = err.Error()
+							m.activeOverlay = overlayNone
+							m.app.SetFallbackAuth(nil)
+							return m, nil
+						}
+						m.eventChan = eventChan
+						m.activeOverlay = overlayNone
+						m.status = "thinking"
+						return m, waitForEvent(m.eventChan)
+					}
+
+					m.activeOverlay = overlayNone
+					return m, nil
 				}
 			}
 
@@ -591,6 +634,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						m.status = "thinking"
 						m.updateViewportContent()
 
+						m.lastPrompt = prompt
+
 						eventChan, err := m.app.StartTurn(context.Background(), prompt)
 						if err != nil {
 							m.status = "error"
@@ -678,17 +723,42 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case app.RunFinishedMsg:
 		m.status = "idle"
 		m.eventChan = nil
+		m.app.SetFallbackAuth(nil)
 		m.updateViewportContent()
 
 	case app.RunErrorMsg:
 		m.status = "error"
 		m.errorMessage = msg.Error.Error()
 		m.eventChan = nil
+		m.app.SetFallbackAuth(nil)
 
 	case app.AbortedMsg:
 		m.status = "idle"
 		m.eventChan = nil
+		m.app.SetFallbackAuth(nil)
 		m.updateViewportContent()
+
+	case app.ExhaustedMsg:
+		keys, err := auth.ListKeys()
+		if err != nil {
+			m.status = "error"
+			m.errorMessage = fmt.Sprintf("Error listing API keys: %v", err)
+			m.eventChan = nil
+			return m, nil
+		}
+
+		m.activeOverlay = overlayFallbackConsent
+		m.overlayCursor = 0
+		m.overlayItems = nil
+		m.lastExhausted = msg
+		m.fallbackKeys = keys
+
+		for _, k := range keys {
+			m.overlayItems = append(m.overlayItems, k.Label)
+		}
+		m.overlayItems = append(m.overlayItems, "Decline Fallback")
+		m.eventChan = nil
+		return m, nil
 
 	case channelClosedMsg:
 		m.status = "idle"
@@ -779,16 +849,42 @@ func (m Model) renderOverlay() string {
 		title = "Select Session to Resume"
 	case overlayBranchTree:
 		title = "Select Branch to Switch"
+	case overlayFallbackConsent:
+		title = "ChatGPT Usage Limit Reached"
 	}
 
 	sb.WriteString(styleOverlayTitle.Render(title))
 	sb.WriteString("\n")
 
+	if m.activeOverlay == overlayFallbackConsent {
+		sb.WriteString(styleUserText.Render(m.lastExhausted.Message))
+		sb.WriteString("\n")
+		if m.lastExhausted.ResetsAt != "" {
+			sb.WriteString(styleSystemText.Render(fmt.Sprintf("Resets at: %s", m.lastExhausted.ResetsAt)))
+			sb.WriteString("\n")
+		}
+		sb.WriteString(styleThinkingText.Render("Warning: Fallback key uses official OpenAI billing (charges apply)."))
+		sb.WriteString("\n\n")
+	}
+
 	for idx, item := range m.overlayItems {
+		label := item
+		if m.activeOverlay == overlayFallbackConsent && item != "Decline Fallback" {
+			providerStr := "openai"
+			for _, k := range m.fallbackKeys {
+				if k.Label == item {
+					if k.Provider != "" {
+						providerStr = k.Provider
+					}
+					break
+				}
+			}
+			label = fmt.Sprintf("Use API key: %s (%s billing)", item, providerStr)
+		}
 		if idx == m.overlayCursor {
-			sb.WriteString(styleOverlaySelected.Render(fmt.Sprintf("> %s", item)))
+			sb.WriteString(styleOverlaySelected.Render(fmt.Sprintf("> %s", label)))
 		} else {
-			sb.WriteString(styleOverlayItem.Render(fmt.Sprintf("  %s", item)))
+			sb.WriteString(styleOverlayItem.Render(fmt.Sprintf("  %s", label)))
 		}
 		sb.WriteString("\n")
 	}

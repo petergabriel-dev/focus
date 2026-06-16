@@ -9,8 +9,8 @@ The confirmed Go module path is:
 ## Layout and Packages
 - `cmd/focus/main.go`: CLI entrypoint with flag-based subcommand routing (`login`, `whoami`, `chat`, `agent`).
 - `internal/config`: Exposes configuration root resolution (`~/.config/focus`) and credentials path helper. Sets up folders with `0700` permissions.
-- `internal/auth`: Implements OAuth/PKCE login, refresh, credentials save/load (using atomic renames with `0600` permissions), and JWT account ID extraction.
-- `internal/provider`: Codex Responses-over-SSE client. Accepts a valid `{accessToken, accountId}` credential input contract, builds authorized ChatGPT-backend payloads, and exposes an event-channel stream output (`Event`) for real-time delta consumption. Supports transcript history and tool schemas.
+- `internal/auth`: Implements OAuth/PKCE login, refresh, credentials save/load (using atomic renames with `0600` permissions), and JWT account ID extraction. Also implements the secure, labeled API-key store (persisted in `keys.json` with `0600` permissions) and env-detected ephemeral keys.
+- `internal/provider`: Codex Responses-over-SSE client. Decoupled from concrete credentials using the `provider.Auth` interface which abstracts HTTP headers and base URL resolution. Accepts a `provider.Auth` instance, builds authorized backend payloads, and exposes an event-channel stream output (`Event`). Supports internal retries with exponential backoff on transient errors, classifying usage limits as terminal `provider.UsageExhausted` errors.
 - `internal/tools`: Implements model-callable tools (`read`, `write`, `edit`, `bash`) under a unified `Registry`. Encapsulates I/O using the `FileSystem` interface and command execution using the `ProcessRunner` interface. Ensures thread-safety on mutations to the same resolved path using `PathMutex`.
 - `internal/agent`: Orchestrates the headless, multi-turn agent loop. Defines the `SessionStore` interface and `Message` transcript structures.
 - `internal/session`: Implements persistent branching session trees (`Store`) and session index/metadata management (`Manager`) satisfying `agent.SessionStore`. Implements durability with `O_APPEND+fsync` for nodes and atomic renames for metadata (`0600` permissions), session indexing, recovery, and session forking.
@@ -65,6 +65,15 @@ When a user changes the model or cycles the effort level in the TUI:
 4. On the next turn, `app` sets the active model and effort on the runner `agent.Agent`.
 5. `agent.Agent` passes the configured reasoning effort to the provider request.
 6. `provider.CodexClient` maps the configured effort to the backend payload and omits the reasoning block if set to "off".
+
+### Consent-Gated API-Key Fallback Flow
+1. When a turn hits ChatGPT/OAuth usage exhaustion, the provider client classifies the `429` status or error payload as terminal and returns a `provider.UsageExhausted` error.
+2. The agent loop propagates this error to `internal/app` as an `app.ExhaustedMsg` event without persisting partial turns.
+3. In headless mode, the process exits with code `5` and prints the error event/message. If `--on-exhausted=<key-id>` is provided and matches a registered key, the runner catches the exhaustion, sets the fallback credentials, and automatically retries the turn once.
+4. In interactive TUI mode, receiving `app.ExhaustedMsg` displays the fallback consent overlay, showing the ChatGPT usage limit error message, reset time (if available), and warning that the API-key path charges the user's official OpenAI account.
+5. If the user selects a key, the TUI sets the fallback credentials on the app boundary, closes the overlay, and retries the entire turn. Once the turn completes (success, aborted, or error), the fallback credentials are cleared (`app.SetFallbackAuth(nil)`), ensuring the next turn retries OAuth first.
+6. If the user declines, the overlay closes, the friendly exhaustion message is surfaced as a TUI error status, and no switch is persisted.
+
 
 ## Credential File Path
 OAuth credentials and token metadata are persisted in JSON format at:

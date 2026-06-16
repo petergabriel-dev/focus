@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/petergabriel-dev/focus/internal/agent"
 	"github.com/petergabriel-dev/focus/internal/app"
 	"github.com/petergabriel-dev/focus/internal/auth"
 	"github.com/petergabriel-dev/focus/internal/provider"
@@ -22,6 +24,7 @@ func setupTUIApp(t *testing.T) (*app.App, string) {
 	}
 
 	t.Setenv("FOCUS_HOME", tempDir)
+	t.Setenv("XDG_CONFIG_HOME", tempDir)
 	creds := auth.Credentials{
 		Access:    "mock_access",
 		AccountID: "mock_account_id",
@@ -525,5 +528,125 @@ func TestTUI_ModelSelector(t *testing.T) {
 	viewStr := updatedModel.View()
 	if !strings.Contains(viewStr, "Model: gpt-5.4") {
 		t.Errorf("expected header to contain 'Model: gpt-5.4', got: %q", viewStr)
+	}
+}
+
+type mockAgentRunner struct {
+	sink agent.EventSink
+}
+
+func (m *mockAgentRunner) Run(ctx context.Context, branchID string, userInput string, maxTurnSteps int) error {
+	return nil
+}
+
+func TestTUI_FallbackConsentOverlay(t *testing.T) {
+	a, tempDir := setupTUIApp(t)
+	defer os.RemoveAll(tempDir)
+
+	// Register a fallback key
+	fallbackKey := &auth.APIKey{
+		Label:        "tui-fallback-key",
+		Key:          "sk-tui-12345",
+		Provider:     "openai",
+		DefaultModel: "gpt-5.3-codex-spark",
+	}
+	if err := auth.AddKey(fallbackKey); err != nil {
+		t.Fatalf("failed to add API key: %v", err)
+	}
+
+	m := NewModel(a)
+	m.lastPrompt = "test prompt"
+
+	// 1. Simulate receiving app.ExhaustedMsg
+	exhausted := app.ExhaustedMsg{
+		Message:  "ChatGPT limit reached.",
+		PlanType: "Free",
+		ResetsAt: "2026-06-15T23:59:59Z",
+	}
+	newModel, _ := m.Update(exhausted)
+	updatedModel := newModel.(Model)
+
+	if updatedModel.activeOverlay != overlayFallbackConsent {
+		t.Errorf("expected activeOverlay to be overlayFallbackConsent, got %d", updatedModel.activeOverlay)
+	}
+	if len(updatedModel.overlayItems) != 2 {
+		t.Fatalf("expected 2 overlay options (key + decline), got %d: %+v", len(updatedModel.overlayItems), updatedModel.overlayItems)
+	}
+	if updatedModel.overlayItems[0] != "tui-fallback-key" || updatedModel.overlayItems[1] != "Decline Fallback" {
+		t.Errorf("expected options 'tui-fallback-key' and 'Decline Fallback', got %+v", updatedModel.overlayItems)
+	}
+
+	// Verify View contains warning & resets info
+	viewStr := updatedModel.View()
+	if !strings.Contains(viewStr, "ChatGPT limit reached.") {
+		t.Errorf("expected view to contain exhaustion message, got: %q", viewStr)
+	}
+	if !strings.Contains(viewStr, "Resets at: 2026-06-15T23:59:59Z") {
+		t.Errorf("expected view to contain resets time, got: %q", viewStr)
+	}
+	if !strings.Contains(viewStr, "Warning: Fallback key uses official OpenAI billing") {
+		t.Errorf("expected view to contain billing warning, got: %q", viewStr)
+	}
+
+	// 2. Test Decline option
+	updatedModel.overlayCursor = 1 // Decline Fallback
+	declModel, _ := updatedModel.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	declModelUpdated := declModel.(Model)
+
+	if declModelUpdated.activeOverlay != overlayNone {
+		t.Error("expected overlay to close on decline")
+	}
+	if declModelUpdated.status != "error" {
+		t.Errorf("expected status 'error' on decline, got %s", declModelUpdated.status)
+	}
+	if declModelUpdated.errorMessage != "ChatGPT limit reached." {
+		t.Errorf("expected error message to be exhaustion message, got %q", declModelUpdated.errorMessage)
+	}
+
+	// 3. Test Select key option
+	// Reset back to consent overlay
+	newModel, _ = m.Update(exhausted)
+	updatedModel = newModel.(Model)
+
+	updatedModel.overlayCursor = 0 // tui-fallback-key
+	selModel, cmd := updatedModel.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	selModelUpdated := selModel.(Model)
+
+	if selModelUpdated.activeOverlay != overlayNone {
+		t.Error("expected overlay to close on select key")
+	}
+	if selModelUpdated.status != "thinking" {
+		t.Errorf("expected status 'thinking' on retry, got %s", selModelUpdated.status)
+	}
+	if cmd == nil {
+		t.Error("expected non-nil cmd for StartTurn retry")
+	}
+
+	// Verify that fallback auth was correctly set on the app
+	fbAuth := selModelUpdated.app.FallbackAuth()
+	if fbAuth == nil {
+		t.Error("expected fallback auth to be set on the app")
+	} else {
+		headers := fbAuth.RequestHeaders()
+		if headers["Authorization"] != "Bearer sk-tui-12345" {
+			t.Errorf("expected Authorization header Bearer sk-tui-12345, got %q", headers["Authorization"])
+		}
+	}
+
+	// 4. Test no-keys-registered behavior
+	// Clean up registered keys
+	if err := auth.RemoveKey("tui-fallback-key"); err != nil {
+		t.Fatalf("failed to remove API key: %v", err)
+	}
+
+	mNoKeys := NewModel(a)
+	newModel, _ = mNoKeys.Update(exhausted)
+	updatedModel = newModel.(Model)
+
+	if len(updatedModel.overlayItems) != 1 {
+		t.Fatalf("expected 1 overlay option (decline only), got %d: %+v", len(updatedModel.overlayItems), updatedModel.overlayItems)
+	}
+	if updatedModel.overlayItems[0] != "Decline Fallback" {
+		t.Errorf("expected sole option 'Decline Fallback', got %q", updatedModel.overlayItems[0])
 	}
 }

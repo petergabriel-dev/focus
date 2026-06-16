@@ -64,11 +64,11 @@ func applyCompaction(path []Message) []Message {
 	// Build summary message
 	summaryText := fmt.Sprintf("The conversation history before this point was compacted into the following summary:\n\n<summary>\n%s\n</summary>", compactionNode.Summary)
 	summaryMsg := Message{
-		ID:              compactionNode.ID + "_summary",
-		ParentID:        compactionNode.ParentID,
-		TurnID:          compactionNode.TurnID,
-		Role:            "system",
-		CreatedAt:       compactionNode.CreatedAt,
+		ID:        compactionNode.ID + "_summary",
+		ParentID:  compactionNode.ParentID,
+		TurnID:    compactionNode.TurnID,
+		Role:      "system",
+		CreatedAt: compactionNode.CreatedAt,
 		Content: []ContentPart{
 			{
 				Type: PartText,

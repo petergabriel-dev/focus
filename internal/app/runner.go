@@ -14,16 +14,17 @@ import (
 
 // RunPrintOptions contains flag configurations for a print/JSON headless execution.
 type RunPrintOptions struct {
-	Prompt       string
-	OutputFormat string // "text" or "json"
-	ResumeID     string
-	Model        string
-	Effort       string
-	MaxTurns     int
-	Timeout      time.Duration
-	Stdout       io.Writer
-	Stderr       io.Writer
-	Stdin        io.Reader
+	Prompt         string
+	OutputFormat   string // "text" or "json"
+	ResumeID       string
+	Model          string
+	Effort         string
+	MaxTurns       int
+	Timeout        time.Duration
+	Stdout         io.Writer
+	Stderr         io.Writer
+	Stdin          io.Reader
+	OnExhaustedKey string
 }
 
 // RunPrint orchestrates a headless print run and returns a mapped exit code (0, 1, 2, 3, or 4).
@@ -148,10 +149,62 @@ func RunPrint(ctx context.Context, app *App, opts RunPrintOptions) int {
 	}
 
 	var finalEvent UIEvent
+	var exhaustedOccurred bool
 	for ev := range ch {
 		finalEvent = ev
+		if _, ok := ev.(ExhaustedMsg); ok && opts.OnExhaustedKey != "" {
+			exhaustedOccurred = true
+			continue
+		}
 		if renderErr := renderer.Render(ev); renderErr != nil {
 			fmt.Fprintf(opts.Stderr, "Error rendering event: %v\n", renderErr)
+		}
+	}
+
+	if exhaustedOccurred && opts.OnExhaustedKey != "" {
+		keys, err := auth.ListKeys()
+		if err != nil {
+			if finalEvent != nil {
+				_ = renderer.Render(finalEvent)
+			}
+			fmt.Fprintf(opts.Stderr, "Error listing API keys: %v\n", err)
+			return 1
+		}
+		var fallbackKey *auth.APIKey
+		for _, k := range keys {
+			if k.Label == opts.OnExhaustedKey {
+				fallbackKey = k
+				break
+			}
+		}
+		if fallbackKey == nil {
+			if finalEvent != nil {
+				_ = renderer.Render(finalEvent)
+			}
+			fmt.Fprintf(opts.Stderr, "Error: fallback API key %q not found\n", opts.OnExhaustedKey)
+			return 1
+		}
+
+		app.SetFallbackAuth(fallbackKey)
+		defer app.SetFallbackAuth(nil)
+
+		ch2, err := app.StartTurn(runCtx, prompt)
+		if err != nil {
+			if errors.Is(err, auth.ErrNoCredentials) || errors.Is(err, auth.ErrNeedsReLogin) ||
+				strings.Contains(err.Error(), "credentials") || strings.Contains(err.Error(), "auth") {
+				fmt.Fprintln(opts.Stderr, "Error: authentication required")
+				return 3
+			}
+			fmt.Fprintf(opts.Stderr, "Error starting turn on fallback: %v\n", err)
+			return 1
+		}
+
+		finalEvent = nil
+		for ev := range ch2 {
+			finalEvent = ev
+			if renderErr := renderer.Render(ev); renderErr != nil {
+				fmt.Fprintf(opts.Stderr, "Error rendering event: %v\n", renderErr)
+			}
 		}
 	}
 

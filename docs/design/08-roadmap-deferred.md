@@ -32,7 +32,7 @@ The following list is the single authoritative deferred set for currently captur
 
 1. **WebSocket transport** — v1 is SSE-only for the Codex Responses provider.
 2. **Session compaction** — [Completed] Session compaction is fully implemented with safe turn cut points, prefix-history parallel summarization, manual compact triggers, and auto-compaction.
-3. **API-key fallback** — v1 uses ChatGPT-subscription Codex OAuth/PKCE, not an API-key authentication path.
+3. **API-key fallback** — [Phase 1 Complete] Consent-gated fallback to personal API keys on ChatGPT-subscription OAuth usage exhaustion is fully implemented in TUI and headless (--on-exhausted). [Phase 2 Pending] General multi-vendor provider stream integration is deferred.
 4. **Permission/approval/sandbox system** — user permission dialogs, tool execution sandbox policies, or command authorization workflows are post-v1.
 5. **RPC mode** — long-running external RPC/server integration is post-v1.
 6. **SDK mode** — embeddable library/SDK surfaces are post-v1.

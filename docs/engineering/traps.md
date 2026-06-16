@@ -62,3 +62,14 @@ This document logs pitfalls, toolchain quirks, and external system risks for dev
 - **SSE Streaming Mock Parsing**: Compactor mock provider fixtures must separate events with a double newline (`\n\n`) to parse as valid JSON. Missing double newlines will cause the SSE scanner to treat the entire fixture as a single chunk, failing to parse.
 - **Compaction Summary Role Mapping**: Because the provider client translates transcript messages using a hardcoded role switch in `BuildRequest`, a synthetic summary message must be explicitly mapped to `"role": "system"` in `internal/provider/codex.go` to avoid being ignored.
 
+## Transient vs. Terminal Rate Limit Classification Pitfall
+- **Risk**: Ephemeral network rate limits or gateway errors could cause premature fallback prompts or headless turn failures.
+- **Trap**: A status code `429` does not always mean the subscription quota is fully exhausted. It could be a transient limit (burst rate limit) that resolves in seconds.
+- **Remedy**: Only escalate to fallback consent when the response body contains explicit terminal keywords (e.g., `insufficient_quota`, `monthly usage limit reached`, `billing`) or matching JSON error codes. Always retry bare `429` and `5xx` errors with exponential backoff, honoring the `retry-after` or `retry-after-ms` headers.
+
+## Official-API Model ID Mismatch
+- **Risk**: Model IDs used on the ChatGPT backend (such as `gpt-5.4` or `gpt-5.5`) do not exist on the official OpenAI public API endpoint.
+- **Trap**: Retrying a turn on the official API using a ChatGPT subscription model ID will return a `404 Not Found` or `400 Bad Request` error.
+- **Remedy**: The registered API key configuration must carry a `defaultModel` override (e.g., `gpt-4o` or `gpt-4o-mini`). The application must override the active model with the key's default model and re-clamp the reasoning effort level before retrying the turn.
+
+

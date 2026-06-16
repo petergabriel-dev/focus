@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/petergabriel-dev/focus/internal/agent"
+	"github.com/petergabriel-dev/focus/internal/auth"
+	"github.com/petergabriel-dev/focus/internal/provider"
 	"github.com/petergabriel-dev/focus/internal/session"
 )
 
@@ -224,12 +226,12 @@ func TestRunPrint_ResumePrecedenceAndValidation(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 	opts = RunPrintOptions{
-		Prompt:       "hello",
-		Model:        "gpt-5.3-codex-spark",
-		Effort:       "xhigh",
-		ResumeID:     sessionID,
-		Stdout:       &stdout,
-		Stderr:       &stderr,
+		Prompt:   "hello",
+		Model:    "gpt-5.3-codex-spark",
+		Effort:   "xhigh",
+		ResumeID: sessionID,
+		Stdout:   &stdout,
+		Stderr:   &stderr,
 	}
 
 	code = RunPrint(context.Background(), app, opts)
@@ -255,5 +257,128 @@ func TestRunPrint_ResumePrecedenceAndValidation(t *testing.T) {
 	}
 	if app.ActiveEffort() != "xhigh" {
 		t.Errorf("expected persisted effort to be xhigh, got %s", app.ActiveEffort())
+	}
+}
+
+func TestRunPrint_ExhaustedFallback(t *testing.T) {
+	app, sessionID, tempDir := setupTestApp(t)
+	defer os.RemoveAll(tempDir)
+
+	// Register a fallback API key
+	fallbackKey := &auth.APIKey{
+		Label:        "my-fallback-key",
+		Key:          "sk-test-fallback-12345678",
+		Provider:     "openai",
+		DefaultModel: "gpt-5.3-codex-spark",
+	}
+	if err := auth.AddKey(fallbackKey); err != nil {
+		t.Fatalf("failed to add API key: %v", err)
+	}
+
+	var calls []any
+	app.newAgentFunc = func(prov any, reg any, store agent.SessionStore, prompt agent.SystemPromptSource, sink agent.EventSink) agentRunner {
+		calls = append(calls, prov)
+		if len(calls) == 1 {
+			// First call gets usage limit error
+			return &mockAgentRunner{
+				sink: sink,
+				runResult: &provider.UsageExhausted{
+					Message:  "ChatGPT limit reached.",
+					PlanType: "Free",
+				},
+			}
+		}
+		// Second call succeeds
+		return &mockAgentRunner{
+			sink: sink,
+			emitFunc: func(s agent.EventSink) {
+				s.Emit(agent.AgentEvent{Type: "text_delta", Payload: "success on fallback!"})
+			},
+		}
+	}
+
+	var stdout, stderr bytes.Buffer
+	opts := RunPrintOptions{
+		Prompt:         "hello",
+		OutputFormat:   "text",
+		ResumeID:       sessionID,
+		Stdout:         &stdout,
+		Stderr:         &stderr,
+		OnExhaustedKey: "my-fallback-key",
+	}
+
+	code := RunPrint(context.Background(), app, opts)
+	if code != 0 {
+		t.Errorf("expected exit code 0 on successful fallback, got %d. stderr: %s", code, stderr.String())
+	}
+
+	if stdout.String() != "success on fallback!" {
+		t.Errorf("expected stdout 'success on fallback!', got %q", stdout.String())
+	}
+
+	if len(calls) != 2 {
+		t.Errorf("expected 2 calls, got %d", len(calls))
+	}
+}
+
+func TestRunPrint_ExhaustedFallbackNotFound(t *testing.T) {
+	app, sessionID, tempDir := setupTestApp(t)
+	defer os.RemoveAll(tempDir)
+
+	app.newAgentFunc = func(prov any, reg any, store agent.SessionStore, prompt agent.SystemPromptSource, sink agent.EventSink) agentRunner {
+		return &mockAgentRunner{
+			sink: sink,
+			runResult: &provider.UsageExhausted{
+				Message:  "ChatGPT limit reached.",
+				PlanType: "Free",
+			},
+		}
+	}
+
+	var stdout, stderr bytes.Buffer
+	opts := RunPrintOptions{
+		Prompt:         "hello",
+		OutputFormat:   "text",
+		ResumeID:       sessionID,
+		Stdout:         &stdout,
+		Stderr:         &stderr,
+		OnExhaustedKey: "non-existent-key",
+	}
+
+	code := RunPrint(context.Background(), app, opts)
+	if code != 1 {
+		t.Errorf("expected exit code 1 when fallback key not found, got %d", code)
+	}
+	if !strings.Contains(stderr.String(), `fallback API key "non-existent-key" not found`) {
+		t.Errorf("expected stderr to report key not found, got %q", stderr.String())
+	}
+}
+
+func TestRunPrint_ExhaustedNoFallback(t *testing.T) {
+	app, sessionID, tempDir := setupTestApp(t)
+	defer os.RemoveAll(tempDir)
+
+	app.newAgentFunc = func(prov any, reg any, store agent.SessionStore, prompt agent.SystemPromptSource, sink agent.EventSink) agentRunner {
+		return &mockAgentRunner{
+			sink: sink,
+			runResult: &provider.UsageExhausted{
+				Message:  "ChatGPT limit reached.",
+				PlanType: "Free",
+			},
+		}
+	}
+
+	var stdout, stderr bytes.Buffer
+	opts := RunPrintOptions{
+		Prompt:       "hello",
+		OutputFormat: "text",
+		ResumeID:     sessionID,
+		Stdout:       &stdout,
+		Stderr:       &stderr,
+	}
+
+	code := RunPrint(context.Background(), app, opts)
+	if code != 5 {
+		t.Errorf("expected exit code 5 on exhaustion without fallback, got %d", code)
 	}
 }

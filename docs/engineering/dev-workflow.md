@@ -17,6 +17,18 @@ This document records the developer setup and common commands.
   ```bash
   GOTOOLCHAIN=local go run ./cmd/focus whoami
   ```
+- **Add API Key**: Add a labeled API key for fallback authentication:
+  ```bash
+  GOTOOLCHAIN=local go run ./cmd/focus auth add-key --provider openai --name fallback-key "sk-..."
+  ```
+- **List API Keys**: List registered keys (masked) along with OAuth status:
+  ```bash
+  GOTOOLCHAIN=local go run ./cmd/focus auth list
+  ```
+- **Remove API Key**: Remove a registered API key by label:
+  ```bash
+  GOTOOLCHAIN=local go run ./cmd/focus auth remove-key fallback-key
+  ```
 
 ### Generation
 - **Chat**: Stream a responses API completion for a given prompt:
@@ -99,6 +111,19 @@ Run the multi-turn agent loop in non-interactive print mode using `-p` or `--pri
   ```bash
   echo "list all go files" | GOTOOLCHAIN=local go run ./cmd/focus -p
   ```
+- **Fallback to API Key on ChatGPT Limit Exhaustion**:
+  ```bash
+  GOTOOLCHAIN=local go run ./cmd/focus -p --on-exhausted fallback-key "run the task"
+  ```
+
+### Exit Codes
+When running in non-interactive print mode (`-p`/`--print`), `focus` exits with one of the following codes:
+- `0`: Success.
+- `1`: General runtime error.
+- `2`: Invalid flag or CLI usage.
+- `3`: Authentication required (requires browser login).
+- `4`: Execution aborted (context timeout or max turns reached).
+- `5`: Usage limit exhausted (ChatGPT subscription usage exhausted, no fallback key specified or fallback failed).
 
 ## Common Development Commands
 

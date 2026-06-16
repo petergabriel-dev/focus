@@ -89,6 +89,6 @@ var (
 				Bold(true)
 
 	styleSystemText = lipgloss.NewStyle().
-				Foreground(colorGray).
-				Italic(true)
+			Foreground(colorGray).
+			Italic(true)
 )
